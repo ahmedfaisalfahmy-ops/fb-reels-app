@@ -279,3 +279,12 @@ body.feed-mode .feed-scroll{flex:1 1 auto;height:auto;min-height:0;border:none;b
   padding:0 10px calc(10px + env(safe-area-inset-bottom))}
 body.feed-mode .feed-scroll .slide{height:calc(100% - 14px)}
 body.feed-mode #feed-empty{padding:0 18px}
+
+/* language row: quieter than the category row so it never reads as a second wall */
+.lib-lang{margin-top:4px}
+.lib-lang .lchip{font-size:11.5px;padding:6px 11px}
+
+/* empty feed: the message must sit in the middle of the black surface, not below a full-height scroller */
+body.feed-mode #feed-empty{position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);
+  margin:0;text-align:center;font-size:13.5px;line-height:1.7;color:#8DA0B5}
+body.feed-mode #feed-scroll:empty{display:none}
