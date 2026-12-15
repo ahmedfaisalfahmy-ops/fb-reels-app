@@ -709,7 +709,6 @@ def api_jobs_create():
                     "dropped_over_cap": dropped, "queue_cap": MAX_QUEUE})
 
 
-@app.get("/api/jobs")
 def is_playable(job):
     f = job.get("file")
     if job.get("status") != "done" or not f:
@@ -730,6 +729,7 @@ def public_job(job):
     return j
 
 
+@app.get("/api/jobs")
 def api_jobs():
     require_auth()
     with LOCK:
