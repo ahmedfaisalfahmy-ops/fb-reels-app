@@ -216,6 +216,16 @@ boot();
 /* ---------------- tabs + library + categories ---------------- */
 let activeTab = 'add';
 let activeCat = '__all__';
+let activeLang = '__all__';
+
+function langGroup(job) {
+  const v = (job && job.language || '').toLowerCase();
+  if (!v) return '';
+  return v.indexOf('ar') === 0 ? 'ar' : 'other';
+}
+function arabicFirst(list) {
+  return list.filter(j => langGroup(j) === 'ar').concat(list.filter(j => langGroup(j) !== 'ar'));
+}
 
 function setTab(name) {
   const prev = activeTab;
@@ -235,7 +245,7 @@ $('#tab-add').addEventListener('click', () => setTab('add'));
 $('#tab-lib').addEventListener('click', () => setTab('lib'));
 
 function doneJobs() {
-  return (state.jobs || []).filter(j => j.status === 'done');
+  return (state.jobs || []).filter(j => j.status === 'done' && j.playable !== false && j.file !== '');
 }
 
 function renderFilters() {
@@ -255,6 +265,26 @@ function renderFilters() {
   box.appendChild(mk('الكل', '__all__', doneJobs().length));
   cats.forEach(c => box.appendChild(mk(c, c, counts[c] || 0)));
   box.appendChild(mk('غير مصنّف', '', counts[''] || 0));
+}
+
+function renderLangFilters() {
+  const box = $('#lib-lang-filters');
+  if (!box) return;
+  const all = doneJobs();
+  const nAr = all.filter(j => langGroup(j) === 'ar').length;
+  const nOther = all.length - nAr;
+  box.innerHTML = '';
+  const mk = (label, key, n) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fchip lchip' + (activeLang === key ? ' active' : '');
+    b.textContent = n ? `${label} (${n})` : label;
+    b.addEventListener('click', () => { activeLang = key; renderLibrary(); });
+    return b;
+  };
+  box.appendChild(mk('اللغة: الكل', '__all__', all.length));
+  box.appendChild(mk('عربي', 'ar', nAr));
+  box.appendChild(mk('مش عربي', 'other', nOther));
 }
 
 function libCard(job) {
@@ -310,12 +340,15 @@ function renderLibrary() {
   const empty = $('#lib-empty');
   if (!grid) return;
   const all = doneJobs();
-  const list = activeCat === '__all__' ? all : all.filter(j => (j.category || '') === activeCat);
+  let list = activeCat === '__all__' ? all : all.filter(j => (j.category || '') === activeCat);
+  if (activeLang !== '__all__') list = list.filter(j => langGroup(j) === activeLang);
+  list = arabicFirst(list);
   grid.innerHTML = '';
   list.forEach(j => grid.appendChild(libCard(j)));
   empty.classList.toggle('hidden', all.length > 0);
   $('#lib-count').textContent = all.length;
   renderFilters();
+  renderLangFilters();
 }
 
 function renderCatModal() {
@@ -470,7 +503,7 @@ function mountSlides(container, list, withHint, withCat) {
 }
 
 let feedObserver = null;
-let feedOrder = null;
+let feedOrders = {};
 
 function shuffledIds(list) {
   const a = list.map(j => j.id);
@@ -481,12 +514,14 @@ function shuffledIds(list) {
   return a;
 }
 
-function orderByFeed(list) {
-  if (!feedOrder) feedOrder = shuffledIds(list);
-  const rank = new Map(feedOrder.map((id, i) => [id, i]));
+function orderByFeed(list, bucket) {
+  bucket = bucket || 'all';
+  if (!feedOrders[bucket]) feedOrders[bucket] = shuffledIds(list);
+  const order = feedOrders[bucket];
+  const rank = new Map(order.map((id, i) => [id, i]));
   const known = list.filter(j => rank.has(j.id)).sort((a, b) => rank.get(a.id) - rank.get(b.id));
   const fresh = list.filter(j => !rank.has(j.id));
-  fresh.forEach((j, i) => feedOrder.splice(Math.floor(Math.random() * (feedOrder.length + 1)), 0, j.id));
+  fresh.forEach((j) => order.splice(Math.floor(Math.random() * (order.length + 1)), 0, j.id));
   return known.concat(fresh);
 }
 
@@ -495,8 +530,11 @@ function renderFeed(reshuffle) {
   if (!box) return;
   const q = ($('#feed-q') && $('#feed-q').value || '').trim();
   let list = doneJobs().filter(j => srcOf(j) === 'feed' && feedMatches(j, q));
-  if (reshuffle) feedOrder = null;
-  if (!q) list = orderByFeed(list);
+  if (reshuffle) feedOrders = {};
+  if (!q) {
+    list = orderByFeed(list.filter(j => langGroup(j) === 'ar'), 'ar')
+      .concat(orderByFeed(list.filter(j => langGroup(j) !== 'ar'), 'other'));
+  }
   if (feedObserver) { feedObserver.disconnect(); feedObserver = null; }
   $('#feed-empty').classList.toggle('hidden', doneJobs().filter(j => srcOf(j) === 'feed').length > 0);
   if (!list.length) { box.innerHTML = ''; return; }
@@ -563,7 +601,7 @@ if (clearAllBtn) clearAllBtn.addEventListener('click', async () => {
   if (!confirm(msg)) return;
   try {
     const r = await api('/api/jobs/all', { method: 'DELETE', body: JSON.stringify({ drive: driveOn }) });
-    feedOrder = null;
+    feedOrders = {};
     await refreshJobs();
     renderLibrary(); renderFeed(true);
     setStatus('اتمسح. مساحة نضيفة: ' + r.server_files_removed + ' ملف من السيرفر' + (driveOn ? ' و' + r.drive_files_removed + ' من درايف' : ''), 'ok');
