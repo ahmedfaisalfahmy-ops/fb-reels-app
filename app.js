@@ -343,7 +343,7 @@ function renderCatModal() {
   });
 }
 
-const driveBtn = $('#drive-connect');
+const driveBtn = null;
 if (driveBtn) driveBtn.addEventListener('click', () => {
   if (state.drive && state.drive.connected) { setStatus('درايف متصل. الفيديوهات بتترفع عليه لوحدها.', 'ok'); return; }
   if (state.drive && state.drive.ready === false) { setStatus('درايف لسه مش متظبط على السيرفر.', 'err'); return; }
@@ -386,47 +386,14 @@ function openPlayer() {
   const feed = $('#player-feed');
   feed.innerHTML = '';
   const cats = state.categories || [];
-  list.forEach((job, i) => {
-    const slide = document.createElement('section');
-    slide.className = 'slide';
-    const opts = ['<option value="">غير مصنّف</option>']
-      .concat(cats.map(c => `<option value="${esc(c)}"${job.category === c ? ' selected' : ''}>${esc(c)}</option>`))
-      .join('');
-    slide.innerHTML = `
-      <video src="/f/${job.id}" playsinline loop preload="metadata" muted></video>
-      <div class="pmeta">
-        <div class="ptitle">${esc(job.title || 'ريل')}</div>
-        <div class="prow">
-          <select class="cat-select">${opts}</select>
-          <a class="dl" href="/d/${job.id}" download>حفظ</a>
-        </div>
-      </div>`;
-    if (i === 0) slide.insertAdjacentHTML('beforeend', '<span class="phint">اسحب لفوق للريل اللي بعده</span>');
-    const video = slide.querySelector('video');
-    slide.querySelector('.cat-select').addEventListener('change', async (e) => {
-      const val = e.target.value;
-      try {
-        await api('/api/jobs/' + job.id + '/category', { method: 'POST', body: JSON.stringify({ category: val }) });
-        job.category = val; renderLibrary();
-      } catch (err) { setStatus('مش قادر أحفظ القسم', 'err'); }
-    });
-    video.addEventListener('click', () => {
-      if (video.paused) { video.play().catch(() => {}); } else { video.pause(); }
-    });
-    feed.appendChild(slide);
-  });
+  list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0)));
   $('#player').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   playerObserver = new IntersectionObserver((entries) => {
     entries.forEach(entry => {
       const v = entry.target.querySelector('video');
       if (!v) return;
-      if (entry.isIntersecting && entry.intersectionRatio > 0.6) {
-        v.muted = false;
-        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
-      } else {
-        v.pause();
-      }
+      if (!(entry.isIntersecting && entry.intersectionRatio > 0.6)) v.pause();
     });
   }, { root: feed, threshold: [0, 0.6, 1] });
   feed.querySelectorAll('.slide').forEach(s => playerObserver.observe(s));
@@ -462,7 +429,9 @@ function buildSlide(job, withHint) {
       </div>
     </div>`;
   if (withHint) slide.insertAdjacentHTML('beforeend', '<span class="phint">اسحب لفوق للريل اللي بعده</span>');
+  slide.insertAdjacentHTML('beforeend', '<button class="pbig" type="button" aria-label="تشغيل">▶</button>');
   const video = slide.querySelector('video');
+  const big = slide.querySelector('.pbig');
   slide.querySelector('.cat-select').addEventListener('change', async (e) => {
     const val = e.target.value;
     try {
@@ -470,7 +439,15 @@ function buildSlide(job, withHint) {
       job.category = val; renderLibrary(); renderFilters();
     } catch (err) { setStatus('مش قادر أحفظ القسم', 'err'); }
   });
-  video.addEventListener('click', () => { if (video.paused) video.play().catch(() => {}); else video.pause(); });
+  const setPlaying = (on) => {
+    big.classList.toggle('hidden', on);
+    slide.classList.toggle('playing', on);
+  };
+  const play = () => { video.muted = false; video.play().then(() => setPlaying(true)).catch(() => { video.muted = true; video.play().then(() => setPlaying(true)).catch(() => {}); }); };
+  big.addEventListener('click', play);
+  video.addEventListener('click', () => { if (video.paused) play(); else { video.pause(); setPlaying(false); } });
+  video.addEventListener('play', () => setPlaying(true));
+  video.addEventListener('pause', () => setPlaying(false));
   return slide;
 }
 
@@ -481,10 +458,7 @@ function mountSlides(container, list, withHint) {
     entries.forEach(en => {
       const v = en.target.querySelector('video');
       if (!v) return;
-      if (en.isIntersecting && en.intersectionRatio > 0.6) {
-        v.muted = false;
-        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
-      } else { v.pause(); }
+      if (!(en.isIntersecting && en.intersectionRatio > 0.6)) v.pause();
     });
   }, { root: container, threshold: [0, 0.6, 1] });
   container.querySelectorAll('.slide').forEach(s => obs.observe(s));
