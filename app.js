@@ -492,11 +492,33 @@ function mountSlides(container, list, withHint) {
 }
 
 let feedObserver = null;
-function renderFeed() {
+let feedOrder = null;
+
+function shuffledIds(list) {
+  const a = list.map(j => j.id);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function orderByFeed(list) {
+  if (!feedOrder) feedOrder = shuffledIds(list);
+  const rank = new Map(feedOrder.map((id, i) => [id, i]));
+  const known = list.filter(j => rank.has(j.id)).sort((a, b) => rank.get(a.id) - rank.get(b.id));
+  const fresh = list.filter(j => !rank.has(j.id));
+  fresh.forEach((j, i) => feedOrder.splice(Math.floor(Math.random() * (feedOrder.length + 1)), 0, j.id));
+  return known.concat(fresh);
+}
+
+function renderFeed(reshuffle) {
   const box = $('#feed-scroll');
   if (!box) return;
   const q = ($('#feed-q') && $('#feed-q').value || '').trim();
-  const list = doneJobs().filter(j => srcOf(j) === 'feed' && feedMatches(j, q));
+  let list = doneJobs().filter(j => srcOf(j) === 'feed' && feedMatches(j, q));
+  if (reshuffle) feedOrder = null;
+  if (!q) list = orderByFeed(list);
   if (feedObserver) { feedObserver.disconnect(); feedObserver = null; }
   $('#feed-empty').classList.toggle('hidden', doneJobs().filter(j => srcOf(j) === 'feed').length > 0);
   if (!list.length) { box.innerHTML = ''; return; }
@@ -506,7 +528,7 @@ function renderFeed() {
 const feedQ = $('#feed-q');
 if (feedQ) feedQ.addEventListener('input', () => renderFeed());
 
-$('#tab-feed').addEventListener('click', () => { setTab('feed'); renderFeed(); });
+$('#tab-feed').addEventListener('click', () => { setTab('feed'); renderFeed(true); });
 
 
 /* ---------------- on-demand refresh ---------------- */
@@ -542,3 +564,23 @@ if (refreshBtn) refreshBtn.addEventListener('click', async () => {
 });
 setInterval(refreshStatus, 30000);
 refreshStatus();
+
+
+/* ---------------- clear all ---------------- */
+const clearAllBtn = $('#clear-all');
+if (clearAllBtn) clearAllBtn.addEventListener('click', async () => {
+  const driveOn = !!(state.drive && state.drive.connected);
+  const msg = driveOn
+    ? 'هيتمسح كل حاجة:\n• كل الريلز من المكتبة\n• نسخ السيرفر المؤقتة\n• نسخ درايف اللي التطبيق رفعها في مجلد «ريلز»\n\nمش هينفع نرجّعها. تكمّل؟'
+    : 'هيتمسح كل حاجة: كل الريلز من المكتبة ونسخ السيرفر المؤقتة.\n\nمش هينفع نرجعها. تكمّل؟';
+  if (!confirm(msg)) return;
+  try {
+    const r = await api('/api/jobs/all', { method: 'DELETE', body: JSON.stringify({ drive: driveOn }) });
+    feedOrder = null;
+    await refreshJobs();
+    renderLibrary(); renderFeed(true);
+    setStatus('اتمسح. مساحة نضيفة: ' + r.server_files_removed + ' ملف من السيرفر' + (driveOn ? ' و' + r.drive_files_removed + ' من درايف' : ''), 'ok');
+  } catch (err) {
+    setStatus('مش قادر أمسح: ' + err.message, 'err');
+  }
+});
