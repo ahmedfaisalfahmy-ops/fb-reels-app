@@ -221,7 +221,10 @@ function setTab(name) {
   $('#tab-lib').classList.toggle('active', name === 'lib');
   $('#view-add').classList.toggle('hidden', name !== 'add');
   $('#view-lib').classList.toggle('hidden', name !== 'lib');
+  $('#view-feed').classList.toggle('hidden', name !== 'feed');
+  $('#tab-feed').classList.toggle('active', name === 'feed');
   if (name === 'lib') renderLibrary();
+  if (name === 'feed') renderFeed();
 }
 $('#tab-add').addEventListener('click', () => setTab('add'));
 $('#tab-lib').addEventListener('click', () => setTab('lib'));
@@ -429,3 +432,73 @@ $('#player-close').addEventListener('click', closePlayer);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#player').classList.contains('hidden')) closePlayer();
 });
+
+/* ---------------- feed tab ---------------- */
+function feedMatches(job, q) {
+  if (!q) return true;
+  const hay = [job.title, job.author, job.category, job.note].filter(Boolean).join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).every(w => hay.includes(w));
+}
+
+function buildSlide(job, withHint) {
+  const slide = document.createElement('section');
+  slide.className = 'slide';
+  const cats = state.categories || [];
+  const opts = ['<option value="">غير مصنّف</option>']
+    .concat(cats.map(c => `<option value="${esc(c)}"${job.category === c ? ' selected' : ''}>${esc(c)}</option>`))
+    .join('');
+  slide.innerHTML = `
+    <video src="/f/${job.id}" playsinline loop preload="metadata" muted></video>
+    <div class="pmeta">
+      <div class="ptitle">${esc(job.title || 'ريل')}</div>
+      <div class="prow">
+        <select class="cat-select">${opts}</select>
+        <a class="dl" href="/d/${job.id}" download>حفظ</a>
+      </div>
+    </div>`;
+  if (withHint) slide.insertAdjacentHTML('beforeend', '<span class="phint">اسحب لفوق للريل اللي بعده</span>');
+  const video = slide.querySelector('video');
+  slide.querySelector('.cat-select').addEventListener('change', async (e) => {
+    const val = e.target.value;
+    try {
+      await api('/api/jobs/' + job.id + '/category', { method: 'POST', body: JSON.stringify({ category: val }) });
+      job.category = val; renderLibrary(); renderFilters();
+    } catch (err) { setStatus('مش قادر أحفظ القسم', 'err'); }
+  });
+  video.addEventListener('click', () => { if (video.paused) video.play().catch(() => {}); else video.pause(); });
+  return slide;
+}
+
+function mountSlides(container, list, withHint) {
+  container.innerHTML = '';
+  list.forEach((job, i) => container.appendChild(buildSlide(job, withHint && i === 0)));
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(en => {
+      const v = en.target.querySelector('video');
+      if (!v) return;
+      if (en.isIntersecting && en.intersectionRatio > 0.6) {
+        v.muted = false;
+        v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+      } else { v.pause(); }
+    });
+  }, { root: container, threshold: [0, 0.6, 1] });
+  container.querySelectorAll('.slide').forEach(s => obs.observe(s));
+  return obs;
+}
+
+let feedObserver = null;
+function renderFeed() {
+  const box = $('#feed-scroll');
+  if (!box) return;
+  const q = ($('#feed-q') && $('#feed-q').value || '').trim();
+  const list = doneJobs().filter(j => feedMatches(j, q));
+  if (feedObserver) { feedObserver.disconnect(); feedObserver = null; }
+  $('#feed-empty').classList.toggle('hidden', doneJobs().length > 0);
+  if (!list.length) { box.innerHTML = ''; return; }
+  feedObserver = mountSlides(box, list, true);
+}
+
+const feedQ = $('#feed-q');
+if (feedQ) feedQ.addEventListener('input', () => renderFeed());
+
+$('#tab-feed').addEventListener('click', () => { setTab('feed'); renderFeed(); });
