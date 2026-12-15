@@ -337,6 +337,25 @@ def normalise_url(raw):
 def is_reel(u):
     return bool(REEL_RE.search(u)) or "watch/?v=" in u or "watch?v=" in u or "/videos/" in u or "fb.watch" in u
 
+def enrich_job(job):
+    try:
+        meta = resolve_meta(job["url"])
+    except Exception:
+        meta = None
+    if not meta:
+        return
+    with LOCK:
+        if not job.get("thumb") and meta.get("thumb"):
+            job["thumb"] = meta["thumb"]
+        if (job.get("title") or "") in ("", "reel"):
+            job["title"] = meta.get("title") or job.get("title")
+        if not job.get("author"):
+            job["author"] = meta.get("author") or ""
+        if not job.get("duration"):
+            job["duration"] = meta.get("duration") or 0
+    save_state()
+
+
 def run_download(job):
     jid = job["id"]
     out_tmpl = str(FILES / (jid + ".%(ext)s"))
@@ -590,6 +609,9 @@ def api_jobs_create():
             JOBS[jid] = job
             created.append(job)
     save_state()
+    for job in created:
+        if not job.get("thumb"):
+            threading.Thread(target=enrich_job, args=(job,), daemon=True).start()
     WAKE.set()
     return jsonify({"ok": True, "jobs": created})
 
