@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
-from flask import Flask, abort, jsonify, render_template, request, send_file, send_from_directory
+from flask import (Flask, abort, jsonify, redirect, render_template,
+                   render_template_string, request, send_file, send_from_directory)
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 FILES = DATA_DIR / "files"
@@ -16,6 +17,14 @@ APP_SECRET = os.environ.get("APP_SECRET", "") or ("fb-reels::" + ACCESS_CODE)
 KEEP_HOURS = float(os.environ.get("KEEP_HOURS", "24"))
 MAX_STORE_MB = float(os.environ.get("MAX_STORE_MB", "1200"))
 PUBLIC_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+GOOGLE_REFRESH_TOKEN = os.environ.get("GOOGLE_REFRESH_TOKEN", "")
+DRIVE_TOKEN_PATH = DATA_DIR / "drive_token.json"
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+DRIVE_FOLDER = "ريلز"
+LIBRARY_FILE = "reels-library.json"
+DRIVE_CACHE = {}
 
 BASE_DIR = Path(__file__).resolve().parent
 app = Flask(__name__, template_folder=str(BASE_DIR), static_folder=None)
@@ -72,6 +81,189 @@ def save_state():
             tmp.replace(STATE_PATH)
         except Exception:
             pass
+
+# ---------------------------------------------------------------- google drive
+def drive_token():
+    if GOOGLE_REFRESH_TOKEN:
+        return GOOGLE_REFRESH_TOKEN
+    try:
+        return json.loads(DRIVE_TOKEN_PATH.read_text("utf-8")).get("refresh_token", "")
+    except Exception:
+        return ""
+
+
+def drive_save_token(refresh_token):
+    try:
+        DRIVE_TOKEN_PATH.write_text(json.dumps({"refresh_token": refresh_token}), "utf-8")
+    except Exception:
+        pass
+
+
+def drive_connected():
+    return bool(drive_token() and GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+
+
+def drive_access():
+    tok = drive_token()
+    if not tok:
+        return ""
+    r = requests.post("https://oauth2.googleapis.com/token", data={
+        "client_id": GOOGLE_CLIENT_ID, "client_secret": GOOGLE_CLIENT_SECRET,
+        "refresh_token": tok, "grant_type": "refresh_token"}, timeout=25)
+    if r.status_code != 200:
+        return ""
+    return r.json().get("access_token", "")
+
+
+def drive_folder_id(access):
+    if DRIVE_CACHE.get("folder"):
+        return DRIVE_CACHE["folder"]
+    q = ("name = '%s' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+         % DRIVE_FOLDER)
+    r = requests.get("https://www.googleapis.com/drive/v3/files",
+                     params={"q": q, "fields": "files(id,name)"},
+                     headers={"Authorization": "Bearer " + access}, timeout=25)
+    files = (r.json() or {}).get("files") or []
+    if files:
+        DRIVE_CACHE["folder"] = files[0]["id"]
+        return files[0]["id"]
+    r = requests.post("https://www.googleapis.com/drive/v3/files",
+                      json={"name": DRIVE_FOLDER, "mimeType": "application/vnd.google-apps.folder"},
+                      headers={"Authorization": "Bearer " + access}, timeout=25)
+    fid = (r.json() or {}).get("id", "")
+    DRIVE_CACHE["folder"] = fid
+    return fid
+
+
+def drive_upload_file(path, name, mimetype="video/mp4"):
+    access = drive_access()
+    if not access:
+        return None
+    folder = drive_folder_id(access)
+    meta = {"name": name, "parents": [folder]} if folder else {"name": name}
+    body = (b"--reels\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            + json.dumps(meta, ensure_ascii=False).encode() +
+            b"\r\n--reels\r\nContent-Type: " + mimetype.encode() + b"\r\n\r\n")
+    with open(path, "rb") as fh:
+        body += fh.read()
+    body += b"\r\n--reels--"
+    r = requests.post("https://www.googleapis.com/upload/drive/v3/files",
+                      params={"uploadType": "multipart", "fields": "id,webViewLink,name"},
+                      data=body,
+                      headers={"Authorization": "Bearer " + access,
+                               "Content-Type": "multipart/related; boundary=reels"},
+                      timeout=600)
+    if r.status_code not in (200, 201):
+        return None
+    return r.json()
+
+
+def drive_find_library(access):
+    q = "name = '%s' and trashed = false" % LIBRARY_FILE
+    r = requests.get("https://www.googleapis.com/drive/v3/files",
+                     params={"q": q, "fields": "files(id,name)"},
+                     headers={"Authorization": "Bearer " + access}, timeout=25)
+    files = (r.json() or {}).get("files") or []
+    return files[0]["id"] if files else ""
+
+
+def drive_pull_library():
+    global JOBS, CATEGORIES
+    access = drive_access()
+    if not access:
+        return False
+    fid = drive_find_library(access)
+    if not fid:
+        return False
+    r = requests.get("https://www.googleapis.com/drive/v3/files/" + fid,
+                     params={"alt": "media"}, headers={"Authorization": "Bearer " + access},
+                     timeout=60)
+    if r.status_code != 200:
+        return False
+    try:
+        data = json.loads(r.text)
+    except Exception:
+        return False
+    with LOCK:
+        cats = [str(c) for c in (data.get("categories") or []) if str(c).strip()]
+        if cats:
+            CATEGORIES[:] = cats
+        for jid, job in (data.get("jobs") or {}).items():
+            if jid in JOBS:
+                for k in ("category", "drive", "drive_link", "title", "thumb", "author"):
+                    if job.get(k):
+                        JOBS[jid][k] = job[k]
+            else:
+                job.setdefault("status", "done")
+                job.setdefault("progress", 100.0)
+                job["server_expired"] = True
+                JOBS[jid] = job
+    save_state()
+    return True
+
+
+def drive_push_library():
+    access = drive_access()
+    if not access:
+        return False
+    with LOCK:
+        keep = {}
+        for jid, job in JOBS.items():
+            keep[jid] = {k: job.get(k) for k in
+                         ("id", "url", "title", "author", "thumb", "duration", "category",
+                          "bytes", "drive", "drive_link", "created", "finished")}
+        payload = {"categories": list(CATEGORIES), "jobs": keep,
+                   "updated": time.time()}
+    folder = drive_folder_id(access)
+    meta = {"name": LIBRARY_FILE}
+    if folder:
+        meta["parents"] = [folder]
+    boundary = "reelslib"
+    body = (("--%s\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" % boundary).encode()
+            + json.dumps(meta, ensure_ascii=False).encode()
+            + ("\r\n--%s\r\nContent-Type: application/json\r\n\r\n" % boundary).encode()
+            + json.dumps(payload, ensure_ascii=False).encode()
+            + ("\r\n--%s--" % boundary).encode())
+    fid = drive_find_library(access)
+    if fid:
+        r = requests.patch("https://www.googleapis.com/upload/drive/v3/files/" + fid,
+                           params={"uploadType": "multipart", "fields": "id"},
+                           data=body,
+                           headers={"Authorization": "Bearer " + access,
+                                    "Content-Type": "multipart/related; boundary=" + boundary},
+                           timeout=60)
+    else:
+        r = requests.post("https://www.googleapis.com/upload/drive/v3/files",
+                          params={"uploadType": "multipart", "fields": "id"},
+                          data=body,
+                          headers={"Authorization": "Bearer " + access,
+                                   "Content-Type": "multipart/related; boundary=" + boundary},
+                          timeout=60)
+    return r.status_code in (200, 201)
+
+
+def drive_backup_job(job):
+    f = job.get("file")
+    if not f or not Path(f).exists() or not drive_connected():
+        return
+    try:
+        res = drive_upload_file(f, job.get("filename") or (job["id"] + ".mp4"))
+    except Exception:
+        res = None
+    with LOCK:
+        if res and res.get("id"):
+            job["drive"] = res["id"]
+            job["drive_link"] = res.get("webViewLink", "")
+            job["note"] = "محفوظ في درايف"
+        else:
+            job["note"] = "الرفع على درايف فشل"
+    save_state()
+    try:
+        drive_push_library()
+    except Exception:
+        pass
+
+
 
 def token_for(code):
     return hmac.new(APP_SECRET.encode(), ("v1:" + code).encode(), "sha256").hexdigest()
@@ -170,6 +362,7 @@ def run_download(job):
                             "filename": safe + path.suffix, "bytes": path.stat().st_size,
                             "finished": time.time(), "speed": "", "eta": "", "error": ""})
             save_state()
+            threading.Thread(target=drive_backup_job, args=(job,), daemon=True).start()
             return
         err_tail = "download finished but no file was produced"
     with LOCK:
@@ -211,7 +404,11 @@ def cleanup_loop():
                             Path(f).unlink()
                         except Exception:
                             pass
-                    job.update({"status": "expired", "file": "", "note": "deleted after retention window"})
+                    if job.get("drive"):
+                        job.update({"file": "", "note": "النسخة المؤقتة اتمسحت، الفيديو في درايف"})
+                    else:
+                        job.update({"status": "expired", "file": "",
+                                    "note": "deleted after retention window"})
                     changed = True
             total = sum(j.get("bytes", 0) for j in JOBS.values() if j.get("status") == "done")
             if total > MAX_STORE_MB * 1024 * 1024:
@@ -282,6 +479,8 @@ def api_state():
     with LOCK:
         jobs = sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]
     return jsonify({"jobs": jobs, "categories": CATEGORIES,
+                    "drive": {"connected": drive_connected(),
+                              "ready": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)},
                     "config": {"keep_hours": KEEP_HOURS}})
 
 
@@ -494,6 +693,84 @@ def api_categories_delete():
     return jsonify({"ok": True, "categories": CATEGORIES})
 
 
+@app.get("/oauth/start")
+def oauth_start():
+    if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET):
+        return "Drive is not configured yet.", 503
+    redirect_uri = (PUBLIC_URL or request.host_url.rstrip("/")) + "/oauth/callback"
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": DRIVE_SCOPE,
+        "access_type": "offline",
+        "prompt": "consent",
+        "include_granted_scopes": "true",
+        "state": token_for(ACCESS_CODE)[:32],
+    }
+    url = "https://accounts.google.com/o/oauth2/v2/auth?" + "&".join(
+        "%s=%s" % (k, requests.utils.quote(str(v), safe="")) for k, v in params.items())
+    return redirect(url)
+
+
+@app.get("/oauth/callback")
+def oauth_callback():
+    err = request.args.get("error")
+    if err:
+        return render_template_string(
+            "<h3 dir=rtl style='font-family:sans-serif'>مرفوض: {{e}}</h3>", e=err)
+    code = request.args.get("code", "")
+    redirect_uri = (PUBLIC_URL or request.host_url.rstrip("/")) + "/oauth/callback"
+    r = requests.post("https://oauth2.googleapis.com/token", data={
+        "code": code, "client_id": GOOGLE_CLIENT_ID, "client_secret": GOOGLE_CLIENT_SECRET,
+        "redirect_uri": redirect_uri, "grant_type": "authorization_code"}, timeout=30)
+    data = r.json() if r.content else {}
+    rt = data.get("refresh_token", "")
+    if not rt:
+        return render_template_string(
+            "<h3 dir=rtl style='font-family:sans-serif'>مفيش توكن. جرّب تاني من /oauth/start</h3>")
+    drive_save_token(rt)
+    try:
+        drive_push_library()
+    except Exception:
+        pass
+    return render_template_string(
+        "<html dir=rtl><body style=\"background:#0E1B2B;color:#F7F3EA;font-family:sans-serif;"
+        "display:flex;align-items:center;justify-content:center;height:100vh;margin:0\">"
+        "<div style='text-align:center'><h2>تم ربط درايف ✅</h2>"
+        "<p>الفيديوهات المحفوظة هتترفع على درايف وتفضل في المكتبة.</p>"
+        "<a href='/' style='color:#E4C55C'>ارجع للتطبيق</a></div></body></html>")
+
+
+@app.get("/api/drive")
+def api_drive():
+    require_auth()
+    return jsonify({"connected": drive_connected(),
+                    "ready": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)})
+
+
+@app.delete("/api/drive")
+def api_drive_disconnect():
+    require_auth()
+    try:
+        DRIVE_TOKEN_PATH.unlink()
+    except Exception:
+        pass
+    return jsonify({"ok": True})
+
+
+@app.get("/api/drive/token")
+def api_drive_token():
+    require_auth()
+    return jsonify({"refresh_token": drive_token()})
+
+
+@app.post("/api/drive/sync")
+def api_drive_sync():
+    require_auth()
+    ok = drive_push_library()
+    return jsonify({"ok": bool(ok)})
+
 @app.get("/api/zip")
 def api_zip():
     require_auth()
@@ -516,6 +793,11 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), threaded=True)
 else:
     load_state()
+    if drive_connected():
+        try:
+            drive_pull_library()
+        except Exception:
+            pass
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
