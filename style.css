@@ -131,3 +131,31 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
   .job-actions{grid-column:1/-1;justify-content:flex-end}
 }
 .tag{font-size:12px;color:var(--gold-soft);border:1px solid var(--line);padding:6px 12px;border-radius:99px}
+
+/* tabs */
+.tabs{display:flex;gap:8px;margin-bottom:22px;border-bottom:1px solid var(--line);padding-bottom:0}
+.tab{background:none;border:none;color:var(--muted);font-size:15px;font-weight:700;padding:12px 6px;position:relative;border-radius:0}
+.tab.active{color:var(--cream)}
+.tab.active::after{content:"";position:absolute;right:0;left:0;bottom:-1px;height:2px;background:var(--gold)}
+.tab .count{display:inline-block;min-width:20px;padding:1px 6px;margin-inline-start:6px;border-radius:99px;
+  background:rgba(201,162,39,.16);color:var(--gold-soft);font-size:11.5px}
+
+/* library */
+.lib-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.lib-filters{display:flex;gap:8px;flex-wrap:wrap}
+.fchip{background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--cream);
+  font-size:12.5px;font-weight:600;padding:8px 13px;border-radius:99px}
+.fchip.active{background:linear-gradient(180deg,var(--gold-soft),var(--gold));color:#1A1405;border-color:transparent}
+.lib-empty{margin-top:18px}
+.cat-select{width:100%;margin-top:6px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);
+  background:rgba(255,255,255,.05);color:var(--cream);font-family:inherit;font-size:12px;outline:none}
+.cat-select:focus{border-color:var(--gold)}
+.cat-list{display:flex;flex-direction:column;gap:8px;margin:14px 0}
+.cat-row{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.04);
+  border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.cat-row span{flex:1;font-size:13.5px}
+.cat-row button{padding:7px 11px;font-size:12px}
+.cat-add{display:flex;gap:8px;margin-top:6px}
+.cat-add input{flex:1;padding:11px 13px;border-radius:10px;border:1px solid var(--line);
+  background:rgba(255,255,255,.05);color:var(--cream);font-family:inherit;font-size:13px;outline:none}
+.cat-add button{padding:11px 18px}
