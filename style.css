@@ -226,7 +226,7 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
   .top-actions{display:none}
   .top{padding:14px 16px}
   .brand-txt small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58vw}
-  .feed-scroll{height:calc(100dvh - 250px);min-height:380px}
+  .feed-scroll{height:calc(100dvh - 330px);min-height:300px}
   .phint{font-size:10.5px;max-width:52%;padding:4px 8px}
   .pmeta .prow{gap:8px}
   .pmeta .prow select{font-size:12px;padding:8px}
