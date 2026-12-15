@@ -193,6 +193,12 @@ async function boot() {
     const s = await api('/api/state');
     state = s;
     state.categories = s.categories || [];
+    state.drive = s.drive || { connected: false, ready: false };
+    const dc = $('#drive-connect');
+    if (dc) {
+      dc.textContent = state.drive.connected ? 'درايف متصل ✓' : 'اربط درايف';
+      dc.classList.toggle('drive-on', !!state.drive.connected);
+    }
     if (s.config && s.config.keep_hours) $('#keep').textContent = s.config.keep_hours;
     renderJobs();
     renderLibrary();
@@ -254,7 +260,7 @@ function libCard(job) {
     </div>
     <div class="card-body">
       <div class="card-title">${esc(job.title || 'ريل')}</div>
-      <div class="card-meta">${esc(job.author || '')} · ${fmtSize(job.bytes)}</div>
+      <div class="card-meta">${esc(job.author || '')} · ${fmtSize(job.bytes)}${job.drive_link ? ' · <a href="' + esc(job.drive_link) + '" target="_blank" rel="noopener">درايف</a>' : ''}</div>
       <select class="cat-select">${opts}</select>
       <div class="card-actions">
         <a class="dl" href="/d/${job.id}" download>حفظ</a>
@@ -325,6 +331,13 @@ function renderCatModal() {
     list.appendChild(row);
   });
 }
+
+const driveBtn = $('#drive-connect');
+if (driveBtn) driveBtn.addEventListener('click', () => {
+  if (state.drive && state.drive.connected) { setStatus('درايف متصل. الفيديوهات بتترفع عليه لوحدها.', 'ok'); return; }
+  if (state.drive && state.drive.ready === false) { setStatus('درايف لسه مش متظبط على السيرفر.', 'err'); return; }
+  window.location.href = '/oauth/start';
+});
 
 $('#manage-cats').addEventListener('click', () => { renderCatModal(); $('#cat-modal').classList.remove('hidden'); });
 $('#cat-close').addEventListener('click', () => $('#cat-modal').classList.add('hidden'));
