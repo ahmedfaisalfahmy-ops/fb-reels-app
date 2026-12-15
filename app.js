@@ -263,7 +263,10 @@ function libCard(job) {
     .join('');
   el.innerHTML = `
     <div class="poster">
-      ${job.thumb ? `<img src="${esc(job.thumb)}" alt="" loading="lazy">` : ''}
+      ${job.thumb
+        ? `<img src="${esc(job.thumb)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('poster-ph');this.remove()">`
+        : ''}
+      <span class="ph-glyph">▶</span>
       ${job.duration ? `<span class="dur">${fmtDur(job.duration)}</span>` : ''}
     </div>
     <div class="card-body">
