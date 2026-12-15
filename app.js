@@ -66,7 +66,7 @@ function card(item) {
     </div>`;
   el.querySelector('.dl').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    btn.disabled = true; btn.textContent = 'في الطابور';
+    btn.disabled = true; btn.textContent = 'في التحميلات';
     try {
       await api('/api/jobs', { method: 'POST', body: JSON.stringify({ items: [item] }) });
       await refreshJobs();
