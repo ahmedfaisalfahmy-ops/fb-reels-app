@@ -83,7 +83,10 @@
   <div id="view-lib" class="hidden">
     <div class="lib-head">
       <div id="lib-filters" class="lib-filters"></div>
-      <button id="manage-cats" class="ghost" type="button">إدارة الأقسام</button>
+      <div class="lib-tools">
+        <button id="play-all" class="primary play-btn" type="button">شغّل الريلز</button>
+        <button id="manage-cats" class="ghost" type="button">إدارة الأقسام</button>
+      </div>
     </div>
     <div id="lib-grid" class="grid"></div>
     <p id="lib-empty" class="muted lib-empty">لسه مفيش فيديوهات محمّلة. حمّل فيديو من تاب «هات ريلز» وهيظهر هنا في مكتبتك.</p>
@@ -108,6 +111,11 @@
     </div>
   </div>
 </div>
+<div id="player" class="player hidden">
+  <div id="player-feed" class="pfeed"></div>
+  <button id="player-close" class="pclose" type="button" aria-label="قفل">×</button>
+</div>
+
 <script src="/static/app.js"></script>
 </body>
 </html>
