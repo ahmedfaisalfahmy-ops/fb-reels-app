@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ريلز · فيسبوك بدون إعلانات</title>
+<meta name="theme-color" content="#0E1B2B">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div id="gate" class="gate hidden">
+  <div class="gate-card">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="56" height="56"><path d="M8 54V26L32 8l24 18v28" fill="none" stroke="#C9A227" stroke-width="3.5" stroke-linejoin="round"/><rect x="22" y="34" width="9" height="9" fill="#C9A227"/><rect x="35" y="34" width="9" height="9" fill="#C9A227"/></svg>
+    </div>
+    <h1>ريلز</h1>
+    <p>اكتب كود الدخول</p>
+    <form id="gate-form">
+      <input id="gate-code" type="password" inputmode="numeric" autocomplete="one-time-code" placeholder="الكود">
+      <button type="submit">دخول</button>
+    </form>
+    <p id="gate-err" class="err"></p>
+  </div>
+</div>
+
+<header class="top">
+  <div class="brand">
+    <span class="mark-sm" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="34" height="34"><path d="M8 54V26L32 8l24 18v28" fill="none" stroke="#C9A227" stroke-width="4" stroke-linejoin="round"/><rect x="22" y="34" width="9" height="9" fill="#C9A227"/><rect x="35" y="34" width="9" height="9" fill="#C9A227"/></svg>
+    </span>
+    <div class="brand-txt">
+      <strong>ريلز</strong>
+      <small>فيسبوك من غير إعلانات ولا فيد</small>
+    </div>
+  </div>
+  <nav class="top-actions">
+    <span class="tag">فيديوهات بس · بدون إعلانات</span>
+  </nav>
+</header>
+
+<main>
+  <section class="search">
+    <form id="search-form" autocomplete="off">
+      <div class="field">
+        <input id="url" type="text" dir="ltr" spellcheck="false"
+               placeholder="facebook.com/الصفحة/reels  أو  facebook.com/reel/123456789">
+      </div>
+      <button id="go" class="primary" type="submit">هات الريلز</button>
+    </form>
+    <div class="hints">
+      <span>افتح الفيديو على فيسبوك ← Share ← Copy link ← الصقه هنا</span>
+      <span class="sep">·</span>
+      <span>ممكن تلزق أكتر من لينك، كل لينك في سطر</span>
+    </div>
+    <p id="status" class="status"></p>
+  </section>
+
+  <section id="grid" class="grid"></section>
+
+  <section id="queue-wrap" class="queue hidden">
+    <div class="queue-head">
+      <h2>التحميلات</h2>
+      <div class="queue-tools">
+        <a id="zip" class="ghost hidden" href="/api/zip">تحميل الكل zip</a>
+        <button id="clear" class="ghost" type="button">تنضيف المنتهي</button>
+      </div>
+    </div>
+    <div id="queue" class="queue-list"></div>
+  </section>
+
+  <footer class="foot">
+    <p>الملفات بتفضل على السيرفر <b id="keep">24</b> ساعة بعد التحميل، وبعدها بتتمسح لوحدها.</p>
+    <p>التحميل بيشتغل في الخلفية على السيرفر، مش مربوط إن الصفحة مفتوحة. الاستضافة المجانية بتنام بعد ربع ساعة سكون، والتطبيق بيفضل صاحي لوحده طول ما فيه تحميل شغال؛ لو السيرفر أعاد التشغيل، التحميل الناقص بيرجع للطابور لوحده.</p>
+  </footer>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
