@@ -226,6 +226,13 @@ def drive_push_library():
             + ("\r\n--%s--" % boundary).encode())
     fid = drive_find_library(access)
     if fid:
+        # updating: never resend parents, Google rejects parent changes on update
+        meta = {"name": LIBRARY_FILE}
+        body = (("--%s\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" % boundary).encode()
+                + json.dumps(meta, ensure_ascii=False).encode()
+                + ("\r\n--%s\r\nContent-Type: application/json\r\n\r\n" % boundary).encode()
+                + json.dumps(payload, ensure_ascii=False).encode()
+                + ("\r\n--%s--" % boundary).encode())
         r = requests.patch("https://www.googleapis.com/upload/drive/v3/files/" + fid,
                            params={"uploadType": "multipart", "fields": "id"},
                            data=body,
