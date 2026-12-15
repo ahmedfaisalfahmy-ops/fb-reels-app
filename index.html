@@ -43,6 +43,12 @@
 </header>
 
 <main>
+  <div class="tabs">
+    <button id="tab-add" class="tab active" type="button">هات ريلز</button>
+    <button id="tab-lib" class="tab" type="button">مكتبتي <span id="lib-count" class="count">0</span></button>
+  </div>
+
+  <div id="view-add">
   <section class="search">
     <form id="search-form" autocomplete="off">
       <div class="field">
@@ -72,12 +78,36 @@
     <div id="queue" class="queue-list"></div>
   </section>
 
+  </div>
+
+  <div id="view-lib" class="hidden">
+    <div class="lib-head">
+      <div id="lib-filters" class="lib-filters"></div>
+      <button id="manage-cats" class="ghost" type="button">إدارة الأقسام</button>
+    </div>
+    <div id="lib-grid" class="grid"></div>
+    <p id="lib-empty" class="muted lib-empty">لسه مفيش فيديوهات محمّلة. حمّل فيديو من تاب «هات ريلز» وهيظهر هنا في مكتبتك.</p>
+  </div>
+
   <footer class="foot">
     <p>الملفات بتفضل على السيرفر <b id="keep">24</b> ساعة بعد التحميل، وبعدها بتتمسح لوحدها.</p>
     <p>التحميل بيشتغل في الخلفية على السيرفر، مش مربوط إن الصفحة مفتوحة. الاستضافة المجانية بتنام بعد ربع ساعة سكون، والتطبيق بيفضل صاحي لوحده طول ما فيه تحميل شغال؛ لو السيرفر أعاد التشغيل، التحميل الناقص بيرجع للطابور لوحده.</p>
   </footer>
 </main>
 
+
+<div id="cat-modal" class="modal hidden">
+  <div class="modal-card">
+    <button id="cat-close" class="x" type="button" aria-label="قفل">×</button>
+    <h3>الأقسام</h3>
+    <p class="muted small">تقدر تضيف قسم، تغيّر اسمه، أو تمسحه. اللي كان في قسم متمسوح بيرجع لـ«غير مصنّف».</p>
+    <div id="cat-list" class="cat-list"></div>
+    <div class="cat-add">
+      <input id="cat-new" type="text" placeholder="اسم قسم جديد">
+      <button id="cat-add-btn" class="primary" type="button">ضيف</button>
+    </div>
+  </div>
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>
