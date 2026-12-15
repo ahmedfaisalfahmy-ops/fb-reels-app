@@ -159,15 +159,17 @@ function jobRow(job) {
   return el;
 }
 
+function srcOf(job) { return job.source || (job.category === 'من الفيد' ? 'feed' : 'link'); }
+
 function renderJobs() {
   const wrap = $('#queue-wrap');
   const list = $('#queue');
-  const jobs = state.jobs || [];
+  const jobs = (state.jobs || []).filter(j => srcOf(j) === 'link');
   if (!jobs.length) { wrap.classList.add('hidden'); return; }
   wrap.classList.remove('hidden');
   list.innerHTML = '';
   jobs.forEach(j => list.appendChild(jobRow(j)));
-  const anyDone = jobs.some(j => j.status === 'done');
+  const anyDone = (state.jobs || []).some(j => srcOf(j) === 'link' && j.status === 'done');
   $('#zip').classList.toggle('hidden', !anyDone);
   const busy = jobs.some(j => j.status === 'queued' || j.status === 'downloading');
   if (busy && !pollTimer) pollTimer = setInterval(refreshJobs, 2000);
@@ -491,9 +493,9 @@ function renderFeed() {
   const box = $('#feed-scroll');
   if (!box) return;
   const q = ($('#feed-q') && $('#feed-q').value || '').trim();
-  const list = doneJobs().filter(j => feedMatches(j, q));
+  const list = doneJobs().filter(j => srcOf(j) === 'feed' && feedMatches(j, q));
   if (feedObserver) { feedObserver.disconnect(); feedObserver = null; }
-  $('#feed-empty').classList.toggle('hidden', doneJobs().length > 0);
+  $('#feed-empty').classList.toggle('hidden', doneJobs().filter(j => srcOf(j) === 'feed').length > 0);
   if (!list.length) { box.innerHTML = ''; return; }
   feedObserver = mountSlides(box, list, true);
 }
@@ -502,3 +504,38 @@ const feedQ = $('#feed-q');
 if (feedQ) feedQ.addEventListener('input', () => renderFeed());
 
 $('#tab-feed').addEventListener('click', () => { setTab('feed'); renderFeed(); });
+
+
+/* ---------------- on-demand refresh ---------------- */
+const refreshBtn = $('#feed-refresh');
+async function refreshStatus() {
+  try {
+    const r = await api('/api/refresh');
+    if (!refreshBtn) return;
+    if (r.wait_seconds > 0) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = 'استنى ' + Math.ceil(r.wait_seconds / 60) + ' د';
+    } else {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = 'تحديث';
+    }
+    if (r.pending) $('#feed-refresh-msg').textContent = 'طلب التحديث وصل، الفيد بيتجمع دلوقتي…';
+  } catch (err) { /* ignore */ }
+}
+if (refreshBtn) refreshBtn.addEventListener('click', async () => {
+  const msg = $('#feed-refresh-msg');
+  msg.className = 'status';
+  try {
+    const r = await api('/api/refresh', { method: 'POST', body: '{}' });
+    msg.className = 'status ok';
+    msg.textContent = 'تم. الفيد هيتحدّث في خلال دقايق، وفضل لك ' + r.left_today + ' تحديث النهاردة.';
+    refreshStatus();
+    setTimeout(() => { refreshJobs(); }, 20000);
+  } catch (err) {
+    msg.className = 'status err';
+    msg.textContent = err.message.indexOf('429') >= 0 ? 'لسه بدري، جرّب بعد شوية.' : 'مش قادر أطلب تحديث دلوقتي.';
+    refreshStatus();
+  }
+});
+setInterval(refreshStatus, 30000);
+refreshStatus();
