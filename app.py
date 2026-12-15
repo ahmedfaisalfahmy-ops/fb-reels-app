@@ -389,6 +389,15 @@ def start_enrich_workers():
         threading.Thread(target=enrich_worker, daemon=True).start()
 
 
+def normalise_lang(v):
+    v = str(v or "").strip().lower().replace("_", "-")
+    if not v:
+        return ""
+    if v.startswith("ar") or v in ("arabic", "العربية", "عربي"):
+        return "ar"
+    return v.split("-")[0][:8]
+
+
 def enrich_job(job):
     try:
         meta = resolve_meta(job["url"])
@@ -590,7 +599,7 @@ def api_login():
 def api_state():
     require_auth()
     with LOCK:
-        jobs = sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]
+        jobs = [public_job(j) for j in sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]]
     return jsonify({"jobs": jobs, "categories": CATEGORIES,
                     "drive": {"connected": drive_connected(),
                               "ready": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)},
@@ -660,7 +669,8 @@ def api_jobs_create():
                    "duration": it.get("duration") or 0, "status": "queued",
                    "progress": 0.0, "created": time.time(), "bytes": 0, "file": "",
                    "error": "", "note": "", "category": it.get("category") or "",
-                   "source": (it.get("source") or "link")}
+                   "source": (it.get("source") or "link"),
+                   "language": normalise_lang(it.get("language"))}
             job["rid"] = rid
             if rid:
                 existing[rid] = job
@@ -685,7 +695,7 @@ def api_jobs_create():
             job = {"id": jid, "url": u, "title": "reel", "author": "", "thumb": "",
                    "duration": 0, "status": "queued", "progress": 0.0,
                    "created": time.time(), "bytes": 0, "file": "", "error": "", "note": "",
-                   "category": "", "source": "link", "rid": rid}
+                   "category": "", "source": "link", "rid": rid, "language": ""}
             if rid:
                 existing[rid] = job
             JOBS[jid] = job
@@ -700,11 +710,32 @@ def api_jobs_create():
 
 
 @app.get("/api/jobs")
+def is_playable(job):
+    f = job.get("file")
+    if job.get("status") != "done" or not f:
+        return False
+    try:
+        return Path(f).exists() and Path(f).stat().st_size > 0
+    except Exception:
+        return False
+
+
+def public_job(job):
+    j = dict(job)
+    ok = is_playable(job)
+    j["playable"] = ok
+    if job.get("status") == "done" and not ok:
+        j["status"] = "expired"
+        j["note"] = j.get("note") or "الملف مش موجود على السيرفر"
+    return j
+
+
 def api_jobs():
     require_auth()
     with LOCK:
         jobs = sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]
-    return jsonify({"jobs": jobs})
+        out = [public_job(j) for j in jobs]
+    return jsonify({"jobs": out})
 
 
 @app.delete("/api/jobs/<jid>")
@@ -800,9 +831,9 @@ def api_preview():
 def file_inline(jid):
     require_auth()
     job = JOBS.get(jid) or {}
-    f = job.get("file")
-    if not f or not Path(f).exists():
+    if not is_playable(job):
         abort(404)
+    f = job["file"]
     return send_file(f, conditional=True)
 
 
@@ -810,11 +841,25 @@ def file_inline(jid):
 def file_download(jid):
     require_auth()
     job = JOBS.get(jid) or {}
-    f = job.get("file")
-    if not f or not Path(f).exists():
+    if not is_playable(job):
         abort(404)
+    f = job["file"]
     return send_file(f, as_attachment=True,
                      download_name=job.get("filename") or Path(f).name, conditional=True)
+
+
+@app.post("/api/jobs/<jid>/language")
+def api_job_language(jid):
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    with LOCK:
+        job = JOBS.get(jid)
+        if not job:
+            return jsonify({"error": "no such job"}), 404
+        job["language"] = normalise_lang(body.get("language"))
+        job["updated"] = time.time()
+    save_state()
+    return jsonify({"ok": True, "language": job["language"]})
 
 
 @app.post("/api/jobs/<jid>/category")
