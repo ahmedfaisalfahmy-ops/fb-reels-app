@@ -196,8 +196,11 @@ async function boot() {
     state.drive = s.drive || { connected: false, ready: false };
     const dc = $('#drive-connect');
     if (dc) {
-      dc.textContent = state.drive.connected ? 'درايف متصل ✓' : 'اربط درايف';
-      dc.classList.toggle('drive-on', !!state.drive.connected);
+      const ready = !!(state.drive && state.drive.ready);
+      const on = !!(state.drive && state.drive.connected);
+      dc.classList.toggle('hidden', !ready);
+      dc.textContent = on ? 'درايف متصل ✓' : 'اربط درايف';
+      dc.classList.toggle('drive-on', on);
     }
     if (s.config && s.config.keep_hours) $('#keep').textContent = s.config.keep_hours;
     renderJobs();
