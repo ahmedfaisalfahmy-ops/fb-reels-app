@@ -32,7 +32,8 @@ LOCK = threading.RLock()
 JOBS = {}
 CATEGORIES = []
 WAKE = threading.Event()
-DEFAULT_CATEGORIES = ["تصميمات", "تنفيذ وموقع", "قبل وبعد", "مراجع وأفكار", "محتوى سوشيال"]
+DEFAULT_CATEGORIES = ["قرآن", "أفلام مترجمة", "كوميدي", "رياضة", "معلومات عامة", "AI"]
+LEGACY_CATEGORIES = ["تصميمات", "تنفيذ وموقع", "قبل وبعد", "مراجع وأفكار", "محتوى سوشيال"]
 REFRESH = {"requested_at": 0, "last_at": 0, "count": 0, "day": ""}
 REFRESH_COOLDOWN = int(os.environ.get("REFRESH_COOLDOWN_MIN", "15"))
 REFRESH_DAILY_CAP = int(os.environ.get("REFRESH_DAILY_CAP", "6"))
@@ -66,8 +67,12 @@ def load_state():
         raw = raw.get("jobs") or {}
     else:
         CATEGORIES = []
-    if not CATEGORIES:
+    if not CATEGORIES or all(c in LEGACY_CATEGORIES or c == "من الفيد" for c in CATEGORIES):
         CATEGORIES = list(DEFAULT_CATEGORIES)
+    else:
+        for c in DEFAULT_CATEGORIES:
+            if c not in CATEGORIES:
+                CATEGORIES.append(c)
     for jid, job in raw.items():
         if not isinstance(job, dict):
             continue
