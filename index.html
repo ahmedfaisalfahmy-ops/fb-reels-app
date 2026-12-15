@@ -82,9 +82,13 @@
   </div>
 
   <div id="view-feed" class="hidden">
-    <div class="feed-search">
-      <input id="feed-q" type="search" placeholder="ابحث في الريلز: اسم، كاتب، قسم">
+    <div class="feed-bar">
+      <div class="feed-search">
+        <input id="feed-q" type="search" placeholder="ابحث في الريلز: اسم، كاتب، قسم">
+      </div>
+      <button id="feed-refresh" class="primary play-btn" type="button">تحديث</button>
     </div>
+    <p id="feed-refresh-msg" class="status"></p>
     <div id="feed-scroll" class="feed-scroll"></div>
     <p id="feed-empty" class="muted lib-empty">لسه مفيش ريلز في الفيد. أول ما الفيد يتسحب هتلاقيها هنا.</p>
   </div>
