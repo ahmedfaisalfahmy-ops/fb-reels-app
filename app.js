@@ -136,7 +136,7 @@ function jobRow(job) {
   el.className = 'job';
   const pct = job.status === 'done' ? 100 : (job.progress || 0);
   el.innerHTML = `
-    <img class="job-thumb" src="${esc(job.thumb || '')}" alt="">
+    <img class="job-thumb" src="${esc(job.thumb || '')}" alt="" onerror="this.style.visibility='hidden'">
     <div class="job-main">
       <div class="job-title">${esc(job.title || job.url)}</div>
       <div class="bar"><i style="width:${pct}%"></i></div>
