@@ -457,6 +457,32 @@ def index():
     return render_template("index.html")
 
 
+@app.get("/privacy")
+def privacy():
+    return render_template_string(
+        "<html dir=rtl lang=ar><head><meta charset=utf-8><title>الخصوصية - ريلز</title>"
+        "<style>body{background:#0E1B2B;color:#F7F3EA;font-family:system-ui,sans-serif;"
+        "max-width:720px;margin:0 auto;padding:40px 20px;line-height:1.9}"
+        "h1{color:#E4C55C;font-size:24px}h2{font-size:17px;margin-top:26px}</style></head><body>"
+        "<h1>سياسة الخصوصية — ريلز</h1>"
+        "<p>تطبيق ريلز أداة شخصية لعرض وتحميل مقاطع فيسبوك التي يختارها صاحب الحساب.</p>"
+        "<h2>ما الذي نخزنه</h2>"
+        "<p>روابط المقاطع، وعناوينها، وصورها المصغرة، والتصنيفات التي يضعها المستخدم، "
+        "وملفات الفيديو التي حمّلها. تُخزّن هذه البيانات على خادم التطبيق، وإذا ربط المستخدم "
+        "حساب جوجل تُنسخ إلى مجلد «ريلز» في Google Drive الخاص به.</p>"
+        "<h2>صلاحية جوجل</h2>"
+        "<p>يطلب التطبيق صلاحية drive.file فقط، وهي تسمح له بإنشاء الملفات التي يرفعها "
+        "وقراءتها، ولا تسمح له بالوصول إلى أي ملف آخر في Drive المستخدم.</p>"
+        "<h2>ما لا نفعله</h2>"
+        "<p>لا نبيع البيانات ولا نشاركها مع أي طرف ثالث، ولا ننشر أي شيء على حسابات المستخدم.</p>"
+        "<h2>الحذف</h2>"
+        "<p>يمكن للمستخدم حذف أي فيديو من التطبيق في أي وقت، ويمكنه فصل جلسة جوجل من داخل التطبيق "
+        "أو من إعدادات حساب جوجل.</p>"
+        "<h2>التواصل</h2>"
+        "<p>ahmed.faisal.fahmy@gmail.com</p>"
+        "<p><a href='/' style='color:#E4C55C'>رجوع للتطبيق</a></p></body></html>")
+
+
 @app.get("/static/<path:name>")
 def static_files(name):
     if name not in ("style.css", "app.js"):
