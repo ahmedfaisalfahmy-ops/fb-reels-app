@@ -246,3 +246,13 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
 .feed-scroll .slide{height:calc(100% - 14px);margin-bottom:14px;border-radius:14px;overflow:hidden;
   border-bottom:1px solid rgba(201,162,39,.22);box-shadow:0 1px 0 rgba(0,0,0,.4)}
 .feed-scroll .slide:last-child{margin-bottom:0}
+
+/* many categories: one scrollable row instead of a wall of chips */
+.lib-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  padding-bottom:2px;max-width:100%}
+.lib-filters::-webkit-scrollbar{display:none}
+.fchip{flex:0 0 auto;white-space:nowrap}
+@media (max-width:560px){
+  .lib-head{flex-direction:column;align-items:stretch}
+  .lib-filters{margin-inline:-4px;padding-inline:4px}
+}
