@@ -638,6 +638,47 @@ def api_job_delete(jid):
     return jsonify({"ok": True})
 
 
+@app.delete("/api/jobs/all")
+def api_jobs_clear_all():
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    wipe_drive = bool(body.get("drive"))
+    removed_files = 0
+    drive_ids = []
+    with LOCK:
+        for job in JOBS.values():
+            f = job.get("file")
+            if f and Path(f).exists():
+                try:
+                    Path(f).unlink()
+                    removed_files += 1
+                except Exception:
+                    pass
+            if wipe_drive and job.get("drive"):
+                drive_ids.append(job["drive"])
+        JOBS.clear()
+    drive_removed = 0
+    if wipe_drive and drive_ids:
+        access = drive_access()
+        if access:
+            for fid in drive_ids:
+                try:
+                    r = requests.delete("https://www.googleapis.com/drive/v3/files/" + fid,
+                                        headers={"Authorization": "Bearer " + access}, timeout=30)
+                    if r.status_code in (200, 204):
+                        drive_removed += 1
+                except Exception:
+                    pass
+    save_state()
+    if wipe_drive:
+        try:
+            drive_push_library()
+        except Exception:
+            pass
+    return jsonify({"ok": True, "server_files_removed": removed_files,
+                    "drive_files_removed": drive_removed})
+
+
 @app.post("/api/jobs/clear")
 def api_jobs_clear():
     require_auth()
