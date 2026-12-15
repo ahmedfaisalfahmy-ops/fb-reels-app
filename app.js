@@ -218,6 +218,7 @@ let activeTab = 'add';
 let activeCat = '__all__';
 
 function setTab(name) {
+  const prev = activeTab;
   activeTab = name;
   $('#tab-add').classList.toggle('active', name === 'add');
   $('#tab-lib').classList.toggle('active', name === 'lib');
@@ -225,8 +226,10 @@ function setTab(name) {
   $('#view-lib').classList.toggle('hidden', name !== 'lib');
   $('#view-feed').classList.toggle('hidden', name !== 'feed');
   $('#tab-feed').classList.toggle('active', name === 'feed');
+  document.body.classList.toggle('feed-mode', name === 'feed');
+  if (prev === 'feed' && name !== 'feed') pauseFeed();
   if (name === 'lib') renderLibrary();
-  if (name === 'feed') renderFeed();
+  if (name === 'feed') { feedBackTo = prev === 'feed' ? 'add' : prev; renderFeed(); }
 }
 $('#tab-add').addEventListener('click', () => setTab('add'));
 $('#tab-lib').addEventListener('click', () => setTab('lib'));
@@ -386,7 +389,7 @@ function openPlayer() {
   const feed = $('#player-feed');
   feed.innerHTML = '';
   const cats = state.categories || [];
-  list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0)));
+  list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0, true)));
   $('#player').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   playerObserver = new IntersectionObserver((entries) => {
@@ -412,7 +415,7 @@ function feedMatches(job, q) {
   return q.toLowerCase().split(/\s+/).every(w => hay.includes(w));
 }
 
-function buildSlide(job, withHint) {
+function buildSlide(job, withHint, withCat) {
   const slide = document.createElement('section');
   slide.className = 'slide';
   const cats = state.categories || [];
@@ -424,7 +427,7 @@ function buildSlide(job, withHint) {
     <div class="pmeta">
       <div class="ptitle">${esc(job.title || 'ريل')}</div>
       <div class="prow">
-        <select class="cat-select">${opts}</select>
+        ${withCat ? `<select class="cat-select">${opts}</select>` : ''}
         <a class="dl" href="/d/${job.id}" download>حفظ</a>
       </div>
     </div>`;
@@ -432,7 +435,8 @@ function buildSlide(job, withHint) {
   slide.insertAdjacentHTML('beforeend', '<button class="pbig" type="button" aria-label="تشغيل">▶</button>');
   const video = slide.querySelector('video');
   const big = slide.querySelector('.pbig');
-  slide.querySelector('.cat-select').addEventListener('change', async (e) => {
+  const sel = slide.querySelector('.cat-select');
+  if (sel) sel.addEventListener('change', async (e) => {
     const val = e.target.value;
     try {
       await api('/api/jobs/' + job.id + '/category', { method: 'POST', body: JSON.stringify({ category: val }) });
@@ -451,9 +455,9 @@ function buildSlide(job, withHint) {
   return slide;
 }
 
-function mountSlides(container, list, withHint) {
+function mountSlides(container, list, withHint, withCat) {
   container.innerHTML = '';
-  list.forEach((job, i) => container.appendChild(buildSlide(job, withHint && i === 0)));
+  list.forEach((job, i) => container.appendChild(buildSlide(job, withHint && i === 0, withCat)));
   const obs = new IntersectionObserver((entries) => {
     entries.forEach(en => {
       const v = en.target.querySelector('video');
@@ -496,8 +500,17 @@ function renderFeed(reshuffle) {
   if (feedObserver) { feedObserver.disconnect(); feedObserver = null; }
   $('#feed-empty').classList.toggle('hidden', doneJobs().filter(j => srcOf(j) === 'feed').length > 0);
   if (!list.length) { box.innerHTML = ''; return; }
-  feedObserver = mountSlides(box, list, true);
+  feedObserver = mountSlides(box, list, true, false);
 }
+
+function pauseFeed() {
+  const box = $('#feed-scroll');
+  if (box) box.querySelectorAll('video').forEach(v => v.pause());
+}
+
+let feedBackTo = 'add';
+const feedBack = $('#feed-back');
+if (feedBack) feedBack.addEventListener('click', () => setTab(feedBackTo || 'add'));
 
 const feedQ = $('#feed-q');
 if (feedQ) feedQ.addEventListener('input', () => renderFeed());
