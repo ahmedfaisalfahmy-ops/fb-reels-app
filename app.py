@@ -270,7 +270,10 @@ def token_for(code):
 
 
 def is_authed():
-    return request.cookies.get("rk") == token_for(ACCESS_CODE)
+    if request.cookies.get("rk") == token_for(ACCESS_CODE):
+        return True
+    key = request.headers.get("X-Api-Key", "")
+    return bool(key) and hmac.compare_digest(key, ACCESS_CODE)
 
 
 def require_auth():
