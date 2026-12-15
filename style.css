@@ -237,3 +237,12 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
   font-size:26px;color:rgba(201,162,39,.55);pointer-events:none}
 .poster img + .ph-glyph{display:none}
 .danger{color:#F0A6A4 !important;border-color:rgba(192,80,77,.45) !important}
+.pbig{position:absolute;inset:0;margin:auto;width:66px;height:66px;border-radius:50%;
+  background:rgba(201,162,39,.92);color:#1A1405;font-size:22px;display:flex;align-items:center;
+  justify-content:center;border:none;box-shadow:0 6px 22px rgba(0,0,0,.35)}
+.pbig.hidden{display:none}
+
+/* subtle divider between reels */
+.feed-scroll .slide{height:calc(100% - 14px);margin-bottom:14px;border-radius:14px;overflow:hidden;
+  border-bottom:1px solid rgba(201,162,39,.22);box-shadow:0 1px 0 rgba(0,0,0,.4)}
+.feed-scroll .slide:last-child{margin-bottom:0}
