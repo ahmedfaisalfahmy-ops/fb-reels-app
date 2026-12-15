@@ -179,3 +179,4 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
   width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:22px;line-height:1;border:1px solid rgba(255,255,255,.18)}
 .phint{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;z-index:2;
   color:rgba(255,255,255,.65);font-size:11.5px;background:rgba(0,0,0,.4);padding:5px 10px;border-radius:99px}
+.drive-on{color:#8BE0B4 !important;border-color:rgba(47,163,107,.45) !important}
