@@ -45,6 +45,7 @@
 <main>
   <div class="tabs">
     <button id="tab-add" class="tab active" type="button">هات ريلز</button>
+    <button id="tab-feed" class="tab" type="button">الفيد</button>
     <button id="tab-lib" class="tab" type="button">مكتبتي <span id="lib-count" class="count">0</span></button>
   </div>
 
@@ -78,6 +79,14 @@
     <div id="queue" class="queue-list"></div>
   </section>
 
+  </div>
+
+  <div id="view-feed" class="hidden">
+    <div class="feed-search">
+      <input id="feed-q" type="search" placeholder="ابحث في الريلز: اسم، كاتب، قسم">
+    </div>
+    <div id="feed-scroll" class="feed-scroll"></div>
+    <p id="feed-empty" class="muted lib-empty">لسه مفيش ريلز في الفيد. أول ما الفيد يتسحب هتلاقيها هنا.</p>
   </div>
 
   <div id="view-lib" class="hidden">
