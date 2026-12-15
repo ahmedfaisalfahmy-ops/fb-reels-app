@@ -179,6 +179,7 @@ async function refreshJobs() {
     const r = await api('/api/jobs');
     state.jobs = r.jobs || [];
     renderJobs();
+    renderLibrary();
   } catch (err) { /* ignore transient */ }
 }
 
@@ -191,10 +192,149 @@ async function boot() {
   try {
     const s = await api('/api/state');
     state = s;
+    state.categories = s.categories || [];
     if (s.config && s.config.keep_hours) $('#keep').textContent = s.config.keep_hours;
     renderJobs();
+    renderLibrary();
   } catch (err) {
     if (err.message !== 'unauth') showGate();
   }
 }
 boot();
+
+/* ---------------- tabs + library + categories ---------------- */
+let activeTab = 'add';
+let activeCat = '__all__';
+
+function setTab(name) {
+  activeTab = name;
+  $('#tab-add').classList.toggle('active', name === 'add');
+  $('#tab-lib').classList.toggle('active', name === 'lib');
+  $('#view-add').classList.toggle('hidden', name !== 'add');
+  $('#view-lib').classList.toggle('hidden', name !== 'lib');
+  if (name === 'lib') renderLibrary();
+}
+$('#tab-add').addEventListener('click', () => setTab('add'));
+$('#tab-lib').addEventListener('click', () => setTab('lib'));
+
+function doneJobs() {
+  return (state.jobs || []).filter(j => j.status === 'done');
+}
+
+function renderFilters() {
+  const box = $('#lib-filters');
+  const cats = state.categories || [];
+  const counts = {};
+  doneJobs().forEach(j => { const c = j.category || ''; counts[c] = (counts[c] || 0) + 1; });
+  box.innerHTML = '';
+  const mk = (label, key, n) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'fchip' + (activeCat === key ? ' active' : '');
+    b.textContent = n ? `${label} (${n})` : label;
+    b.addEventListener('click', () => { activeCat = key; renderLibrary(); });
+    return b;
+  };
+  box.appendChild(mk('الكل', '__all__', doneJobs().length));
+  cats.forEach(c => box.appendChild(mk(c, c, counts[c] || 0)));
+  box.appendChild(mk('غير مصنّف', '', counts[''] || 0));
+}
+
+function libCard(job) {
+  const el = document.createElement('article');
+  el.className = 'card';
+  const cats = state.categories || [];
+  const opts = ['<option value="">غير مصنّف</option>']
+    .concat(cats.map(c => `<option value="${esc(c)}"${job.category === c ? ' selected' : ''}>${esc(c)}</option>`))
+    .join('');
+  el.innerHTML = `
+    <div class="poster">
+      ${job.thumb ? `<img src="${esc(job.thumb)}" alt="" loading="lazy">` : ''}
+      ${job.duration ? `<span class="dur">${fmtDur(job.duration)}</span>` : ''}
+    </div>
+    <div class="card-body">
+      <div class="card-title">${esc(job.title || 'ريل')}</div>
+      <div class="card-meta">${esc(job.author || '')} · ${fmtSize(job.bytes)}</div>
+      <select class="cat-select">${opts}</select>
+      <div class="card-actions">
+        <a class="dl" href="/d/${job.id}" download>حفظ</a>
+        <button class="ghost pv" type="button">معاينة</button>
+      </div>
+    </div>`;
+  el.querySelector('.cat-select').addEventListener('change', async (e) => {
+    const val = e.target.value;
+    try {
+      await api('/api/jobs/' + job.id + '/category', { method: 'POST', body: JSON.stringify({ category: val }) });
+      job.category = val;
+      renderFilters();
+    } catch (err) { setStatus('مش قادر أحفظ القسم', 'err'); }
+  });
+  el.querySelector('.pv').addEventListener('click', async () => {
+    const poster = el.querySelector('.poster');
+    if (poster.querySelector('video')) return;
+    poster.classList.add('skeleton');
+    try {
+      const r = await api('/api/preview?url=' + encodeURIComponent(job.webpage_url || job.url));
+      poster.classList.remove('skeleton');
+      poster.innerHTML = `<video src="${esc(r.url)}" controls autoplay playsinline></video>`;
+    } catch (err) {
+      poster.classList.remove('skeleton');
+      setStatus('المعاينة مش متاحة للفيديو ده.', 'err');
+    }
+  });
+  return el;
+}
+
+function renderLibrary() {
+  const grid = $('#lib-grid');
+  const empty = $('#lib-empty');
+  if (!grid) return;
+  const all = doneJobs();
+  const list = activeCat === '__all__' ? all : all.filter(j => (j.category || '') === activeCat);
+  grid.innerHTML = '';
+  list.forEach(j => grid.appendChild(libCard(j)));
+  empty.classList.toggle('hidden', all.length > 0);
+  $('#lib-count').textContent = all.length;
+  renderFilters();
+}
+
+function renderCatModal() {
+  const list = $('#cat-list');
+  list.innerHTML = '';
+  (state.categories || []).forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'cat-row';
+    row.innerHTML = `<span>${esc(c)}</span>
+      <button class="ghost ren" type="button">تغيير</button>
+      <button class="ghost del" type="button">مسح</button>`;
+    row.querySelector('.ren').addEventListener('click', async () => {
+      const name = prompt('اسم القسم الجديد', c);
+      if (!name || name.trim() === c) return;
+      try {
+        const r = await api('/api/categories/rename', { method: 'POST', body: JSON.stringify({ from: c, to: name.trim() }) });
+        state.categories = r.categories; renderCatModal(); await refreshJobs(); renderLibrary();
+      } catch (err) { alert('مش قادر أغيّر الاسم'); }
+    });
+    row.querySelector('.del').addEventListener('click', async () => {
+      if (!confirm('تمسح قسم «' + c + '»؟')) return;
+      try {
+        const r = await api('/api/categories/delete', { method: 'POST', body: JSON.stringify({ name: c }) });
+        state.categories = r.categories; renderCatModal(); await refreshJobs(); renderLibrary();
+      } catch (err) { alert('مش قادر أمسح القسم'); }
+    });
+    list.appendChild(row);
+  });
+}
+
+$('#manage-cats').addEventListener('click', () => { renderCatModal(); $('#cat-modal').classList.remove('hidden'); });
+$('#cat-close').addEventListener('click', () => $('#cat-modal').classList.add('hidden'));
+$('#cat-add-btn').addEventListener('click', async () => {
+  const name = $('#cat-new').value.trim();
+  if (!name) return;
+  try {
+    const r = await api('/api/categories', { method: 'POST', body: JSON.stringify({ name }) });
+    state.categories = r.categories;
+    $('#cat-new').value = '';
+    renderCatModal(); renderLibrary();
+  } catch (err) { alert('مش قادر أضيف القسم'); }
+});
