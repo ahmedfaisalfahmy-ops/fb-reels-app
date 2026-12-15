@@ -256,3 +256,24 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
   .lib-head{flex-direction:column;align-items:stretch}
   .lib-filters{margin-inline:-4px;padding-inline:4px}
 }
+
+/* ===== feed stands on its own: full-screen, own minimal controls ===== */
+body.feed-mode{overflow:hidden}
+body.feed-mode .top,body.feed-mode .tabs,body.feed-mode .foot{display:none !important}
+body.feed-mode main{max-width:none;margin:0;padding:0}
+body.feed-mode #view-feed{position:fixed;inset:0;height:100dvh;z-index:60;display:flex;flex-direction:column;
+  background:#05090f;padding-top:calc(8px + env(safe-area-inset-top))}
+.feed-top{display:flex;align-items:center;gap:8px;padding:4px 12px 10px;flex:0 0 auto}
+.feed-back{flex:0 0 auto;width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.18);
+  background:rgba(255,255,255,.07);color:#fff;font-size:18px;line-height:1;font-family:inherit;padding:0}
+body.feed-mode .feed-search{flex:1 1 auto;min-width:0;margin:0}
+body.feed-mode .feed-search input{padding:10px 14px;border-radius:12px;font-size:13px;
+  border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07)}
+#feed-refresh{flex:0 0 auto;white-space:nowrap;padding:10px 14px;font-size:12.5px;border-radius:12px;
+  border:1px solid rgba(201,162,39,.5);background:rgba(201,162,39,.14);color:var(--gold-soft);font-family:inherit}
+#feed-refresh:disabled{opacity:.55}
+body.feed-mode #feed-refresh-msg{padding:0 14px;margin:0 0 6px;font-size:12px;flex:0 0 auto}
+body.feed-mode .feed-scroll{flex:1 1 auto;height:auto;min-height:0;border:none;border-radius:0;background:transparent;
+  padding:0 10px calc(10px + env(safe-area-inset-bottom))}
+body.feed-mode .feed-scroll .slide{height:calc(100% - 14px)}
+body.feed-mode #feed-empty{padding:0 18px}
