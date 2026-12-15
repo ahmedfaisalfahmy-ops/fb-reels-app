@@ -559,6 +559,9 @@ def api_jobs_create():
                    "duration": it.get("duration") or 0, "status": "queued",
                    "progress": 0.0, "created": time.time(), "bytes": 0, "file": "",
                    "error": "", "note": "", "category": it.get("category") or ""}
+            cat = job.get("category") or ""
+            if cat and cat not in CATEGORIES:
+                CATEGORIES.append(cat)
             JOBS[jid] = job
             created.append(job)
         for u in (body.get("urls") or []):
