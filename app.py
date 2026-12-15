@@ -1,6 +1,7 @@
 """Reels — Facebook reels viewer + background downloader (standalone app)."""
 import hmac, json, os, re, subprocess, sys, threading, time, uuid, zipfile
 from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
 from pathlib import Path
 
 import requests
@@ -324,7 +325,8 @@ def ytdlp(args, timeout=90):
 
 def resolve_meta(url):
     try:
-        proc = ytdlp(["-J", url])
+        proc = ytdlp(["--skip-download", "--no-warnings", "--print",
+                      "%(.{id,title,uploader,channel,thumbnail,duration,webpage_url})j", url])
     except subprocess.TimeoutExpired:
         return None
     if proc.returncode != 0:
@@ -365,6 +367,27 @@ def reel_id(url):
 
 def is_reel(u):
     return bool(REEL_RE.search(u)) or "watch/?v=" in u or "watch?v=" in u or "/videos/" in u or "fb.watch" in u
+
+ENRICH_Q = Queue()
+MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "40"))
+ENRICH_WORKERS = max(1, int(os.environ.get("ENRICH_WORKERS", "2")))
+
+
+def enrich_worker():
+    while True:
+        job = ENRICH_Q.get()
+        try:
+            enrich_job(job)
+        except Exception:
+            pass
+        finally:
+            ENRICH_Q.task_done()
+
+
+def start_enrich_workers():
+    for _ in range(ENRICH_WORKERS):
+        threading.Thread(target=enrich_worker, daemon=True).start()
+
 
 def enrich_job(job):
     try:
@@ -611,7 +634,10 @@ def api_jobs_create():
     body = request.get_json(silent=True) or {}
     created = []
     skipped = 0
+    dropped = 0
     with LOCK:
+        active = sum(1 for j in JOBS.values() if j.get("status") in ("queued", "downloading"))
+        room = max(0, MAX_QUEUE - active)
         existing = {}
         for j in JOBS.values():
             k = j.get("rid") or reel_id(j.get("url", ""))
@@ -624,6 +650,10 @@ def api_jobs_create():
             if rid and rid in existing:
                 skipped += 1
                 continue
+            if room <= 0:
+                dropped += 1
+                continue
+            room -= 1
             jid = uuid.uuid4().hex[:12]
             job = {"id": jid, "url": it["url"], "title": it.get("title") or "reel",
                    "author": it.get("author") or "", "thumb": it.get("thumb") or "",
@@ -647,6 +677,10 @@ def api_jobs_create():
             if rid and rid in existing:
                 skipped += 1
                 continue
+            if room <= 0:
+                dropped += 1
+                continue
+            room -= 1
             jid = uuid.uuid4().hex[:12]
             job = {"id": jid, "url": u, "title": "reel", "author": "", "thumb": "",
                    "duration": 0, "status": "queued", "progress": 0.0,
@@ -659,9 +693,10 @@ def api_jobs_create():
     save_state()
     for job in created:
         if not job.get("thumb"):
-            threading.Thread(target=enrich_job, args=(job,), daemon=True).start()
+            ENRICH_Q.put(job)
     WAKE.set()
-    return jsonify({"ok": True, "jobs": created, "skipped_duplicates": skipped})
+    return jsonify({"ok": True, "jobs": created, "skipped_duplicates": skipped,
+                    "dropped_over_cap": dropped, "queue_cap": MAX_QUEUE})
 
 
 @app.get("/api/jobs")
@@ -991,6 +1026,7 @@ if __name__ == "__main__":
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
+    start_enrich_workers()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), threaded=True)
 else:
     load_state()
@@ -1002,3 +1038,4 @@ else:
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
+    start_enrich_workers()
