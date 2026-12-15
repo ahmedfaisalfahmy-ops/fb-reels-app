@@ -180,3 +180,12 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
 .phint{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;z-index:2;
   color:rgba(255,255,255,.65);font-size:11.5px;background:rgba(0,0,0,.4);padding:5px 10px;border-radius:99px}
 .drive-on{color:#8BE0B4 !important;border-color:rgba(47,163,107,.45) !important}
+
+/* feed tab */
+.feed-search{margin-bottom:14px}
+.feed-search input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid var(--line);
+  background:rgba(255,255,255,.05);color:var(--cream);font-family:inherit;font-size:14px;outline:none}
+.feed-search input:focus{border-color:var(--gold)}
+.feed-scroll{height:calc(100vh - 260px);min-height:420px;overflow-y:scroll;scroll-snap-type:y mandatory;
+  border-radius:18px;border:1px solid var(--line);background:#05090f;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.feed-scroll .slide{height:100%}
