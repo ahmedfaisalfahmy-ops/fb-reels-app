@@ -189,3 +189,7 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
 .feed-scroll{height:calc(100vh - 260px);min-height:420px;overflow-y:scroll;scroll-snap-type:y mandatory;
   border-radius:18px;border:1px solid var(--line);background:#05090f;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .feed-scroll .slide{height:100%}
+
+.feed-bar{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.feed-bar .feed-search{flex:1;margin-bottom:0}
+#feed-refresh{white-space:nowrap;padding:13px 20px;font-size:14px}
