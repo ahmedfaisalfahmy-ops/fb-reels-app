@@ -76,6 +76,22 @@ def load_state():
             job["progress"] = 0.0
             job["note"] = "resuming after restart"
         JOBS[jid] = job
+    seen = {}
+    for jid in list(JOBS.keys()):
+        j = JOBS[jid]
+        k = j.get("rid") or reel_id(j.get("url", ""))
+        if not k:
+            continue
+        j["rid"] = k
+        if k in seen:
+            other = JOBS[seen[k]]
+            keep, drop = (j, other) if (j.get("drive") or j.get("file")) and not (other.get("drive") or other.get("file")) else (other, j)
+            JOBS[seen[k]] = keep
+            if drop is not other or drop is not keep:
+                JOBS.pop(drop["id"], None)
+            seen[k] = keep["id"]
+        else:
+            seen[k] = jid
 
 
 def save_state():
@@ -334,6 +350,14 @@ def normalise_url(raw):
     return u
 
 
+RID_RE = re.compile(r"(?:/reel/|/reels/|watch/\?v=|watch\?v=|/videos/)(\d{8,25})")
+
+
+def reel_id(url):
+    m = RID_RE.search(url or "")
+    return m.group(1) if m else ""
+
+
 def is_reel(u):
     return bool(REEL_RE.search(u)) or "watch/?v=" in u or "watch?v=" in u or "/videos/" in u or "fb.watch" in u
 
@@ -581,9 +605,19 @@ def api_jobs_create():
     require_auth()
     body = request.get_json(silent=True) or {}
     created = []
+    skipped = 0
     with LOCK:
+        existing = {}
+        for j in JOBS.values():
+            k = j.get("rid") or reel_id(j.get("url", ""))
+            if k:
+                existing[k] = j
         for it in (body.get("items") or []):
             if not isinstance(it, dict) or not it.get("url"):
+                continue
+            rid = reel_id(it["url"])
+            if rid and rid in existing:
+                skipped += 1
                 continue
             jid = uuid.uuid4().hex[:12]
             job = {"id": jid, "url": it["url"], "title": it.get("title") or "reel",
@@ -592,6 +626,9 @@ def api_jobs_create():
                    "progress": 0.0, "created": time.time(), "bytes": 0, "file": "",
                    "error": "", "note": "", "category": it.get("category") or "",
                    "source": (it.get("source") or "link")}
+            job["rid"] = rid
+            if rid:
+                existing[rid] = job
             cat = job.get("category") or ""
             if cat and cat not in CATEGORIES:
                 CATEGORIES.append(cat)
@@ -601,11 +638,17 @@ def api_jobs_create():
             u = normalise_url(u)
             if not u:
                 continue
+            rid = reel_id(u)
+            if rid and rid in existing:
+                skipped += 1
+                continue
             jid = uuid.uuid4().hex[:12]
             job = {"id": jid, "url": u, "title": "reel", "author": "", "thumb": "",
                    "duration": 0, "status": "queued", "progress": 0.0,
                    "created": time.time(), "bytes": 0, "file": "", "error": "", "note": "",
-                   "category": "", "source": "link"}
+                   "category": "", "source": "link", "rid": rid}
+            if rid:
+                existing[rid] = job
             JOBS[jid] = job
             created.append(job)
     save_state()
@@ -613,7 +656,7 @@ def api_jobs_create():
         if not job.get("thumb"):
             threading.Thread(target=enrich_job, args=(job,), daemon=True).start()
     WAKE.set()
-    return jsonify({"ok": True, "jobs": created})
+    return jsonify({"ok": True, "jobs": created, "skipped_duplicates": skipped})
 
 
 @app.get("/api/jobs")
