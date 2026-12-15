@@ -21,7 +21,9 @@ BASE_DIR = Path(__file__).resolve().parent
 app = Flask(__name__, template_folder=str(BASE_DIR), static_folder=None)
 LOCK = threading.RLock()
 JOBS = {}
+CATEGORIES = []
 WAKE = threading.Event()
+DEFAULT_CATEGORIES = ["تصميمات", "تنفيذ وموقع", "قبل وبعد", "مراجع وأفكار", "محتوى سوشيال"]
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -35,12 +37,22 @@ PROG_RE = re.compile(
 
 
 def load_state():
+    global CATEGORIES
     try:
         raw = json.loads(STATE_PATH.read_text("utf-8"))
     except Exception:
+        CATEGORIES = list(DEFAULT_CATEGORIES)
         return
     if not isinstance(raw, dict):
+        CATEGORIES = list(DEFAULT_CATEGORIES)
         return
+    if "jobs" in raw or "categories" in raw:
+        CATEGORIES = [str(c) for c in (raw.get("categories") or []) if str(c).strip()]
+        raw = raw.get("jobs") or {}
+    else:
+        CATEGORIES = []
+    if not CATEGORIES:
+        CATEGORIES = list(DEFAULT_CATEGORIES)
     for jid, job in raw.items():
         if not isinstance(job, dict):
             continue
@@ -55,7 +67,8 @@ def save_state():
     with LOCK:
         try:
             tmp = STATE_PATH.with_suffix(".tmp")
-            tmp.write_text(json.dumps(JOBS, ensure_ascii=False), "utf-8")
+            tmp.write_text(json.dumps({"jobs": JOBS, "categories": CATEGORIES},
+                                      ensure_ascii=False), "utf-8")
             tmp.replace(STATE_PATH)
         except Exception:
             pass
@@ -268,7 +281,8 @@ def api_state():
     require_auth()
     with LOCK:
         jobs = sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]
-    return jsonify({"jobs": jobs, "config": {"keep_hours": KEEP_HOURS}})
+    return jsonify({"jobs": jobs, "categories": CATEGORIES,
+                    "config": {"keep_hours": KEEP_HOURS}})
 
 
 @app.post("/api/resolve")
@@ -316,7 +330,7 @@ def api_jobs_create():
                    "author": it.get("author") or "", "thumb": it.get("thumb") or "",
                    "duration": it.get("duration") or 0, "status": "queued",
                    "progress": 0.0, "created": time.time(), "bytes": 0, "file": "",
-                   "error": "", "note": ""}
+                   "error": "", "note": "", "category": it.get("category") or ""}
             JOBS[jid] = job
             created.append(job)
         for u in (body.get("urls") or []):
@@ -326,7 +340,8 @@ def api_jobs_create():
             jid = uuid.uuid4().hex[:12]
             job = {"id": jid, "url": u, "title": "reel", "author": "", "thumb": "",
                    "duration": 0, "status": "queued", "progress": 0.0,
-                   "created": time.time(), "bytes": 0, "file": "", "error": "", "note": ""}
+                   "created": time.time(), "bytes": 0, "file": "", "error": "", "note": "",
+                   "category": ""}
             JOBS[jid] = job
             created.append(job)
     save_state()
@@ -409,6 +424,74 @@ def file_download(jid):
         abort(404)
     return send_file(f, as_attachment=True,
                      download_name=job.get("filename") or Path(f).name, conditional=True)
+
+
+@app.post("/api/jobs/<jid>/category")
+def api_job_category(jid):
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    cat = str(body.get("category", "")).strip()
+    job = JOBS.get(jid)
+    if not job:
+        abort(404)
+    job["category"] = cat
+    save_state()
+    return jsonify({"ok": True, "category": cat})
+
+
+@app.get("/api/categories")
+def api_categories():
+    require_auth()
+    counts = {}
+    for j in JOBS.values():
+        if j.get("status") == "done":
+            counts[j.get("category") or ""] = counts.get(j.get("category") or "", 0) + 1
+    return jsonify({"categories": CATEGORIES, "counts": counts})
+
+
+@app.post("/api/categories")
+def api_categories_add():
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name", "")).strip()[:40]
+    if not name:
+        return jsonify({"ok": False, "error": "empty name"}), 400
+    if name not in CATEGORIES:
+        CATEGORIES.append(name)
+        save_state()
+    return jsonify({"ok": True, "categories": CATEGORIES})
+
+
+@app.post("/api/categories/rename")
+def api_categories_rename():
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    old = str(body.get("from", "")).strip()
+    new = str(body.get("to", "")).strip()[:40]
+    if old not in CATEGORIES or not new:
+        return jsonify({"ok": False, "error": "not found"}), 400
+    if new in CATEGORIES and new != old:
+        return jsonify({"ok": False, "error": "exists"}), 400
+    CATEGORIES[CATEGORIES.index(old)] = new
+    for j in JOBS.values():
+        if j.get("category") == old:
+            j["category"] = new
+    save_state()
+    return jsonify({"ok": True, "categories": CATEGORIES})
+
+
+@app.post("/api/categories/delete")
+def api_categories_delete():
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name", "")).strip()
+    if name in CATEGORIES:
+        CATEGORIES.remove(name)
+        for j in JOBS.values():
+            if j.get("category") == name:
+                j["category"] = ""
+        save_state()
+    return jsonify({"ok": True, "categories": CATEGORIES})
 
 
 @app.get("/api/zip")
