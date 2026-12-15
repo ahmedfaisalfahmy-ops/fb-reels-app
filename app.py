@@ -33,6 +33,9 @@ JOBS = {}
 CATEGORIES = []
 WAKE = threading.Event()
 DEFAULT_CATEGORIES = ["تصميمات", "تنفيذ وموقع", "قبل وبعد", "مراجع وأفكار", "محتوى سوشيال"]
+REFRESH = {"requested_at": 0, "last_at": 0, "count": 0, "day": ""}
+REFRESH_COOLDOWN = int(os.environ.get("REFRESH_COOLDOWN_MIN", "15"))
+REFRESH_DAILY_CAP = int(os.environ.get("REFRESH_DAILY_CAP", "6"))
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -57,6 +60,9 @@ def load_state():
         return
     if "jobs" in raw or "categories" in raw:
         CATEGORIES = [str(c) for c in (raw.get("categories") or []) if str(c).strip()]
+        rf = raw.get("refresh") or {}
+        if isinstance(rf, dict):
+            REFRESH.update({k: rf.get(k, REFRESH[k]) for k in REFRESH})
         raw = raw.get("jobs") or {}
     else:
         CATEGORIES = []
@@ -76,8 +82,8 @@ def save_state():
     with LOCK:
         try:
             tmp = STATE_PATH.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"jobs": JOBS, "categories": CATEGORIES},
-                                      ensure_ascii=False), "utf-8")
+            tmp.write_text(json.dumps({"jobs": JOBS, "categories": CATEGORIES,
+                                       "refresh": REFRESH}, ensure_ascii=False), "utf-8")
             tmp.replace(STATE_PATH)
         except Exception:
             pass
@@ -211,7 +217,7 @@ def drive_push_library():
         for jid, job in JOBS.items():
             keep[jid] = {k: job.get(k) for k in
                          ("id", "url", "title", "author", "thumb", "duration", "category",
-                          "bytes", "drive", "drive_link", "created", "finished")}
+                          "bytes", "drive", "drive_link", "created", "finished", "source")}
         payload = {"categories": list(CATEGORIES), "jobs": keep,
                    "updated": time.time()}
     folder = drive_folder_id(access)
@@ -565,7 +571,8 @@ def api_jobs_create():
                    "author": it.get("author") or "", "thumb": it.get("thumb") or "",
                    "duration": it.get("duration") or 0, "status": "queued",
                    "progress": 0.0, "created": time.time(), "bytes": 0, "file": "",
-                   "error": "", "note": "", "category": it.get("category") or ""}
+                   "error": "", "note": "", "category": it.get("category") or "",
+                   "source": (it.get("source") or "link")}
             cat = job.get("category") or ""
             if cat and cat not in CATEGORIES:
                 CATEGORIES.append(cat)
@@ -579,7 +586,7 @@ def api_jobs_create():
             job = {"id": jid, "url": u, "title": "reel", "author": "", "thumb": "",
                    "duration": 0, "status": "queued", "progress": 0.0,
                    "created": time.time(), "bytes": 0, "file": "", "error": "", "note": "",
-                   "category": ""}
+                   "category": "", "source": "link"}
             JOBS[jid] = job
             created.append(job)
     save_state()
@@ -809,6 +816,50 @@ def api_drive_sync():
     require_auth()
     ok = drive_push_library()
     return jsonify({"ok": bool(ok)})
+
+@app.post("/api/refresh")
+def api_refresh():
+    require_auth()
+    now = time.time()
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    with LOCK:
+        if REFRESH.get("day") != today:
+            REFRESH["day"] = today
+            REFRESH["count"] = 0
+        wait = REFRESH_COOLDOWN * 60 - (now - (REFRESH.get("requested_at") or 0))
+        if wait > 0:
+            return jsonify({"ok": False, "reason": "cooldown",
+                            "wait_seconds": int(wait)}), 429
+        if REFRESH.get("count", 0) >= REFRESH_DAILY_CAP:
+            return jsonify({"ok": False, "reason": "daily_cap"}), 429
+        REFRESH["requested_at"] = now
+        REFRESH["count"] = REFRESH.get("count", 0) + 1
+    save_state()
+    return jsonify({"ok": True, "requested_at": REFRESH["requested_at"],
+                    "left_today": REFRESH_DAILY_CAP - REFRESH["count"]})
+
+
+@app.get("/api/refresh")
+def api_refresh_status():
+    require_auth()
+    with LOCK:
+        now = time.time()
+        pending = (REFRESH.get("requested_at") or 0) > (REFRESH.get("last_at") or 0)
+        wait = max(0, REFRESH_COOLDOWN * 60 - (now - (REFRESH.get("requested_at") or 0)))
+        return jsonify({"pending": pending, "requested_at": REFRESH.get("requested_at"),
+                        "last_at": REFRESH.get("last_at"), "wait_seconds": int(wait),
+                        "left_today": max(0, REFRESH_DAILY_CAP - (REFRESH.get("count") or 0))})
+
+
+@app.post("/api/refresh/ack")
+def api_refresh_ack():
+    require_auth()
+    with LOCK:
+        REFRESH["last_at"] = time.time()
+        REFRESH["requested_at"] = 0
+    save_state()
+    return jsonify({"ok": True})
+
 
 @app.get("/api/zip")
 def api_zip():
