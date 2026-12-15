@@ -231,3 +231,8 @@ button{font-family:inherit;cursor:pointer;border:none;border-radius:12px;font-we
   .pmeta .prow{gap:8px}
   .pmeta .prow select{font-size:12px;padding:8px}
 }
+.poster{background:linear-gradient(160deg,#16283c,#0b1624)}
+.poster-ph{background:linear-gradient(160deg,#1b3149,#0b1624)}
+.ph-glyph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-size:26px;color:rgba(201,162,39,.55);pointer-events:none}
+.poster img + .ph-glyph{display:none}
