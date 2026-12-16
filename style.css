@@ -297,3 +297,7 @@ body.feed-mode #feed-scroll:empty{display:none}
   background:rgba(201,162,39,.92);color:#1A1405;border:none;font-family:inherit}
 .card-actions{justify-content:flex-end}
 .poster{cursor:pointer}
+
+/* poster frame painted from the stored video when no thumbnail exists */
+.pframe{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;background:#0b1624}
+.poster video.pframe + .ph-glyph{display:none}
