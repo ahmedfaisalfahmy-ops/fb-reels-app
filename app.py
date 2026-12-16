@@ -981,17 +981,16 @@ def run_download(job):
                             "filename": safe + path.suffix, "bytes": path.stat().st_size,
                             "finished": time.time(), "speed": "", "eta": "", "error": ""})
             save_state()
-            thumb_path = None
-            existing = job.get("thumb_file")
-            if existing and Path(str(existing)).exists():
-                thumb_path = Path(str(existing))
+            thumb_path = make_thumb(path, jid)
+            if thumb_path:
+                with LOCK:
+                    job["thumb"] = "/t/" + jid
+                    job["thumb_file"] = str(thumb_path)
+                save_state()
             else:
-                thumb_path = make_thumb(path, jid)
-                if thumb_path:
-                    with LOCK:
-                        job["thumb"] = "/t/" + jid
-                        job["thumb_file"] = str(thumb_path)
-                    save_state()
+                existing = job.get("thumb_file")
+                if existing and Path(str(existing)).exists():
+                    thumb_path = Path(str(existing))
             stored = gh_upload(job, path, thumb_path)
             with LOCK:
                 if stored:
