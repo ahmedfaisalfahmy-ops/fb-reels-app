@@ -231,7 +231,27 @@ function arabicFirst(list) {
   return list.filter(j => langGroup(j) === 'ar').concat(list.filter(j => langGroup(j) !== 'ar'));
 }
 
-function setTab(name) {
+function pushLayer(kind) {
+  try { history.pushState({ reelsLayer: kind }, ''); } catch (e) { /* ignore */ }
+}
+
+function popLayer(kind) {
+  if (history.state && history.state.reelsLayer === kind) { history.back(); return true; }
+  return false;
+}
+
+window.addEventListener('popstate', () => {
+  const player = $('#player');
+  if (player && !player.classList.contains('hidden')) {
+    closePlayer();
+    return;
+  }
+  if (document.body.classList.contains('feed-mode')) {
+    setTab(feedBackTo || 'add', true);
+  }
+});
+
+function setTab(name, fromHistory) {
   const prev = activeTab;
   activeTab = name;
   $('#tab-add').classList.toggle('active', name === 'add');
@@ -241,9 +261,16 @@ function setTab(name) {
   $('#view-feed').classList.toggle('hidden', name !== 'feed');
   $('#tab-feed').classList.toggle('active', name === 'feed');
   document.body.classList.toggle('feed-mode', name === 'feed');
-  if (prev === 'feed' && name !== 'feed') pauseFeed();
+  if (prev === 'feed' && name !== 'feed') {
+    pauseFeed();
+    if (!fromHistory) popLayer('feed');
+  }
   if (name === 'lib') renderLibrary();
-  if (name === 'feed') { feedBackTo = prev === 'feed' ? 'add' : prev; renderFeed(); }
+  if (name === 'feed') {
+    feedBackTo = prev === 'feed' ? 'add' : prev;
+    if (!fromHistory) pushLayer('feed');
+    renderFeed();
+  }
 }
 $('#tab-add').addEventListener('click', () => setTab('add'));
 $('#tab-lib').addEventListener('click', () => setTab('lib'));
@@ -415,6 +442,7 @@ function openPlayer(startId) {
   list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0, true)));
   $('#player').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
+  pushLayer('player');
   if (startId) {
     const idx = list.findIndex(j => j.id === startId);
     if (idx > 0) {
@@ -433,9 +461,12 @@ function openPlayer(startId) {
 }
 
 $('#play-all').addEventListener('click', openPlayer);
-$('#player-close').addEventListener('click', closePlayer);
+function backFromPlayer() {
+  if (!popLayer('player')) closePlayer();
+}
+$('#player-close').addEventListener('click', backFromPlayer);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#player').classList.contains('hidden')) closePlayer();
+  if (e.key === 'Escape' && !$('#player').classList.contains('hidden')) backFromPlayer();
 });
 
 /* ---------------- feed tab ---------------- */
@@ -545,7 +576,9 @@ function pauseFeed() {
 
 let feedBackTo = 'add';
 const feedBack = $('#feed-back');
-if (feedBack) feedBack.addEventListener('click', () => setTab(feedBackTo || 'add'));
+if (feedBack) feedBack.addEventListener('click', () => {
+  if (!popLayer('feed')) setTab(feedBackTo || 'add', true);
+});
 
 const feedQ = $('#feed-q');
 if (feedQ) feedQ.addEventListener('input', () => renderFeed());
