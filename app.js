@@ -276,7 +276,8 @@ $('#tab-add').addEventListener('click', () => setTab('add'));
 $('#tab-lib').addEventListener('click', () => setTab('lib'));
 
 function doneJobs() {
-  return (state.jobs || []).filter(j => j.status === 'done' && j.playable !== false && j.file !== '');
+  // a reel stored on GitHub has no local file path, so only the server's playable flag decides
+  return (state.jobs || []).filter(j => j.status === 'done' && j.playable !== false);
 }
 
 function renderFilters() {
