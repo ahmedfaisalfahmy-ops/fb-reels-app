@@ -288,3 +288,10 @@ body.feed-mode #feed-empty{padding:0 18px}
 body.feed-mode #feed-empty{position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);
   margin:0;text-align:center;font-size:13.5px;line-height:1.7;color:#8DA0B5}
 body.feed-mode #feed-scroll:empty{display:none}
+
+/* small icon controls instead of big buttons */
+.icon-btn{width:38px;height:38px;min-width:38px;padding:0 !important;border-radius:11px;
+  display:inline-flex;align-items:center;justify-content:center;font-size:17px;line-height:1;
+  background:rgba(201,162,39,.92);color:#1A1405;border:none;font-family:inherit}
+.card-actions{justify-content:flex-end}
+.poster{cursor:pointer}
