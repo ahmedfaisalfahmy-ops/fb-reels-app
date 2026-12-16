@@ -201,6 +201,30 @@ def gh_sync():
     return added
 
 
+def gh_delete(job):
+    """Remove the stored copy so a deleted reel does not come back on the next boot."""
+    if not gh_enabled():
+        return False
+    rid = job.get("rid") or job.get("id")
+    rel = job.get("gh_release_id")
+    try:
+        if rel:
+            r = requests.delete("%s/repos/%s/releases/%s" % (GH_API, GH_REPO, rel),
+                                headers=gh_headers(), timeout=60)
+            return r.status_code in (200, 204)
+        tag = GH_TAG_PREFIX + str(rid)
+        r = requests.get("%s/repos/%s/releases/tags/%s" % (GH_API, GH_REPO, tag),
+                         headers=gh_headers(), timeout=30)
+        if r.status_code == 200:
+            rel = r.json()["id"]
+            r = requests.delete("%s/repos/%s/releases/%s" % (GH_API, GH_REPO, rel),
+                                headers=gh_headers(), timeout=60)
+            return r.status_code in (200, 204)
+    except Exception:
+        return False
+    return False
+
+
 def gh_stream(job, as_attachment=False):
     """Stream a stored reel through the app so the private repo stays private."""
     rng = request.headers.get("Range")
@@ -1023,6 +1047,8 @@ def api_job_delete(jid):
             Path(job["file"]).unlink()
         except Exception:
             pass
+    if job and job.get("gh_asset_id"):
+        gh_delete(job)
     save_state()
     return jsonify({"ok": True})
 
@@ -1034,6 +1060,7 @@ def api_jobs_clear_all():
     wipe_drive = bool(body.get("drive"))
     removed_files = 0
     drive_ids = []
+    gh_ids = []
     with LOCK:
         for job in JOBS.values():
             f = job.get("file")
@@ -1045,7 +1072,13 @@ def api_jobs_clear_all():
                     pass
             if wipe_drive and job.get("drive"):
                 drive_ids.append(job["drive"])
+            if job.get("gh_asset_id"):
+                gh_ids.append(dict(job))
         JOBS.clear()
+    gh_removed = 0
+    for job in gh_ids:
+        if gh_delete(job):
+            gh_removed += 1
     drive_removed = 0
     if wipe_drive and drive_ids:
         access = drive_access()
@@ -1065,7 +1098,7 @@ def api_jobs_clear_all():
         except Exception:
             pass
     return jsonify({"ok": True, "server_files_removed": removed_files,
-                    "drive_files_removed": drive_removed})
+                    "stored_removed": gh_removed, "drive_files_removed": drive_removed})
 
 
 @app.post("/api/jobs/clear")
