@@ -674,6 +674,7 @@ if (refreshBtn) refreshBtn.addEventListener('click', async () => {
   }
 });
 setInterval(refreshStatus, 30000);
+setInterval(() => { if (!document.hidden) refreshJobs(); }, 10000);
 refreshStatus();
 
 
