@@ -34,6 +34,7 @@ JOBS = {}
 CATEGORIES = []
 WAKE = threading.Event()
 DEFAULT_CATEGORIES = ["قرآن", "أفلام عربية", "أفلام أجنبية", "أفلام مترجمة", "كوميدي", "رياضة", "معلومات عامة", "تشطيبات", "AI"]
+RETIRED_CATEGORIES = ["عطور"]
 LEGACY_CATEGORIES = ["تصميمات", "تنفيذ وموقع", "قبل وبعد", "مراجع وأفكار", "محتوى سوشيال"]
 REFRESH = {"requested_at": 0, "last_at": 0, "count": 0, "day": ""}
 REFRESH_COOLDOWN = int(os.environ.get("REFRESH_COOLDOWN_MIN", "15"))
@@ -547,6 +548,23 @@ def load_state():
             seen[k] = jid
 
 
+def retire_categories():
+    """Move reels off a retired category instead of dropping them with it."""
+    changed = False
+    with LOCK:
+        for c in RETIRED_CATEGORIES:
+            if c in CATEGORIES:
+                CATEGORIES.remove(c)
+                changed = True
+        for j in JOBS.values():
+            if (j.get("category") or "") in RETIRED_CATEGORIES:
+                j["category"] = ""
+                changed = True
+    if changed:
+        save_state()
+    return changed
+
+
 def save_state():
     with LOCK:
         try:
@@ -805,12 +823,14 @@ def normalise_url(raw):
     return u
 
 
-RID_RE = re.compile(r"(?:/reel/|/reels/|watch/\?v=|watch\?v=|/videos/)(\d{8,25})")
+RID_RE = re.compile(r"(?:/reel/|/reels/|/videos/)(\d{8,25})|[?&]v=(\d{8,25})")
 
 
 def reel_id(url):
     m = RID_RE.search(url or "")
-    return m.group(1) if m else ""
+    if not m:
+        return ""
+    return m.group(1) or m.group(2) or ""
 
 
 def is_reel(u):
@@ -1663,6 +1683,10 @@ if __name__ == "__main__":
         gh_sync()
     except Exception:
         pass
+    try:
+        retire_categories()
+    except Exception:
+        pass
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
@@ -1677,6 +1701,10 @@ else:
         pass
     try:
         gh_sync()
+    except Exception:
+        pass
+    try:
+        retire_categories()
     except Exception:
         pass
     if drive_connected():
