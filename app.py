@@ -1329,7 +1329,8 @@ def api_login():
 def api_state():
     require_auth()
     with LOCK:
-        jobs = [public_job(j) for j in sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]]
+        # every reel the library holds, newest first: no ceiling, the index never trims
+        jobs = [public_job(j) for j in sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)]
     return jsonify({"jobs": jobs, "categories": CATEGORIES,
                     "drive": {"connected": drive_connected(),
                               "ready": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)},
@@ -1477,7 +1478,7 @@ def public_job(job):
 def api_jobs():
     require_auth()
     with LOCK:
-        jobs = sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)[:100]
+        jobs = sorted(JOBS.values(), key=lambda x: x.get("created", 0), reverse=True)
         out = [public_job(j) for j in jobs]
     return jsonify({"jobs": out})
 
