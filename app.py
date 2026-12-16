@@ -834,7 +834,10 @@ def reel_id(url):
 
 
 def is_reel(u):
-    return bool(REEL_RE.search(u)) or "watch/?v=" in u or "watch?v=" in u or "/videos/" in u or "fb.watch" in u
+    # one rule for both the form and the ingest: anything we can pull an id out of is a reel,
+    # whatever tracking parameters Facebook glued around it
+    return (bool(reel_id(u)) or bool(REEL_RE.search(u))
+            or "fb.watch" in u or "/share/" in u)
 
 ENRICH_Q = Queue()
 MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "40"))
