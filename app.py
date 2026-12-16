@@ -98,7 +98,8 @@ def gh_push_state(force=False):
         with LOCK:
             slim = []
             for j in JOBS.values():
-                jj = {k: v for k, v in j.items() if k not in ("file", "thumb_file")}
+                drop = ("file", "thumb_file", "title", "author", "duration", "thumb")
+                jj = {k: v for k, v in j.items() if k not in drop}
                 slim.append(jj)
             payload = {"jobs": slim, "categories": CATEGORIES, "refresh": REFRESH,
                        "saved": time.time()}
@@ -158,6 +159,10 @@ def gh_pull_state():
                             cur[k] = v
         if restored:
             save_state()
+            with LOCK:
+                need = [j for j in JOBS.values() if j.get("status") in ("queued", "downloading") and not j.get("title")]
+            for j in need[:20]:
+                ENRICH_Q.put(j)
     except Exception:
         pass
     return restored
