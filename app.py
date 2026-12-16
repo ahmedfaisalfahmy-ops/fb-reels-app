@@ -240,6 +240,93 @@ def gh_sync():
     return added
 
 
+def gh_upload_thumb_only(job, jpg_path):
+    """Attach a poster JPEG to an existing reel release."""
+    if not gh_enabled():
+        return None
+    rid = str(job.get("rid") or job.get("id"))
+    tag = GH_TAG_PREFIX + rid
+    try:
+        r = requests.get("%s/repos/%s/releases/tags/%s" % (GH_API, GH_REPO, tag),
+                         headers=gh_headers(), timeout=30)
+        if r.status_code != 200:
+            return None
+        rel = r.json()
+        for a in rel.get("assets", []):
+            if a.get("name") == rid + ".jpg":
+                requests.delete("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, a["id"]),
+                                headers=gh_headers(), timeout=30)
+        with open(str(jpg_path), "rb") as fh:
+            up = requests.post("https://uploads.github.com/repos/%s/releases/%s/assets" % (GH_REPO, rel["id"]),
+                               params={"name": rid + ".jpg"},
+                               headers=gh_headers({"Content-Type": "image/jpeg"}),
+                               data=fh, timeout=90)
+        if up.status_code in (200, 201):
+            return up.json()["id"]
+    except Exception:
+        return None
+    return None
+
+
+def gh_fetch_to_file(job, dest):
+    h = {"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/octet-stream"}
+    try:
+        with requests.get("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, job["gh_asset_id"]),
+                          headers=h, stream=True, timeout=GH_TIMEOUT, allow_redirects=True) as r:
+            if r.status_code != 200:
+                return False
+            with open(str(dest), "wb") as fh:
+                for chunk in r.iter_content(65536):
+                    if chunk:
+                        fh.write(chunk)
+        return Path(str(dest)).exists() and Path(str(dest)).stat().st_size > 0
+    except Exception:
+        return False
+
+
+def backfill_thumb(job):
+    """Build a poster for a reel that was stored before posters existed."""
+    if not gh_enabled() or not job.get("gh_asset_id") or job.get("gh_thumb_asset_id"):
+        return False
+    tmp = FILES / ("bf-" + str(job.get("id")) + ".mp4")
+    try:
+        if not gh_fetch_to_file(job, tmp):
+            return False
+        jpg = make_thumb(tmp, "bf-" + str(job.get("id")))
+        if not jpg:
+            return False
+        asset = gh_upload_thumb_only(job, jpg)
+        if asset:
+            with LOCK:
+                job["gh_thumb_asset_id"] = asset
+                job["thumb"] = "/t/" + str(job.get("id"))
+            save_state()
+            return True
+        return False
+    finally:
+        for p in (tmp, FILES / ("bf-" + str(job.get("id")) + ".jpg")):
+            try:
+                Path(p).unlink()
+            except Exception:
+                pass
+
+
+def thumb_backfill_loop():
+    time.sleep(20)
+    while True:
+        todo = None
+        with LOCK:
+            for j in JOBS.values():
+                if j.get("status") == "done" and j.get("gh_asset_id") and not j.get("gh_thumb_asset_id"):
+                    todo = j
+                    break
+        if todo is None:
+            time.sleep(120)
+            continue
+        ok = backfill_thumb(todo)
+        time.sleep(2 if ok else 15)
+
+
 def gh_delete(job):
     """Remove the stored copy so a deleted reel does not come back on the next boot."""
     if not gh_enabled():
@@ -1453,6 +1540,7 @@ if __name__ == "__main__":
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
     start_enrich_workers()
+    threading.Thread(target=thumb_backfill_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), threaded=True)
 else:
     load_state()
@@ -1469,3 +1557,4 @@ else:
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
     start_enrich_workers()
+    threading.Thread(target=thumb_backfill_loop, daemon=True).start()
