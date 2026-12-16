@@ -128,7 +128,8 @@ $('#search-form').addEventListener('submit', async (e) => {
 function chip(status) {
   const map = {
     queued: ['في الطابور', 'active'], downloading: ['بينزل', 'active'],
-    done: ['جاهز', 'done'], error: ['فشل', 'error'], expired: ['اتمسح', '']
+    done: ['جاهز', 'done'], error: ['فشل', 'error'], expired: ['اتمسح', ''],
+    skipped: ['اتخطى', '']
   };
   const [label, cls] = map[status] || [status, ''];
   return `<span class="chip ${cls}">${label}</span>`;
