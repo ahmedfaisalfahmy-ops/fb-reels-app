@@ -296,7 +296,7 @@ function renderFilters() {
   };
   box.appendChild(mk('الكل', '__all__', doneJobs().length));
   cats.forEach(c => box.appendChild(mk(c, c, counts[c] || 0)));
-  box.appendChild(mk('غير مصنّف', '', counts[''] || 0));
+  box.appendChild(mk('متنوّع', '', counts[''] || 0));
 }
 
 function renderLangFilters() {
@@ -323,14 +323,14 @@ function libCard(job) {
   const el = document.createElement('article');
   el.className = 'card';
   const cats = state.categories || [];
-  const opts = ['<option value="">غير مصنّف</option>']
+  const opts = ['<option value="">متنوّع</option>']
     .concat(cats.map(c => `<option value="${esc(c)}"${job.category === c ? ' selected' : ''}>${esc(c)}</option>`))
     .join('');
   el.innerHTML = `
     <div class="poster">
       ${job.thumb
         ? `<img src="${esc(job.thumb)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('poster-ph');this.remove()">`
-        : ''}
+        : `<video class="pframe" src="/f/${job.id}#t=0.4" preload="metadata" muted playsinline></video>`}
       <span class="ph-glyph">▶</span>
       ${job.duration ? `<span class="dur">${fmtDur(job.duration)}</span>` : ''}
     </div>
@@ -481,7 +481,7 @@ function buildSlide(job, withHint, withCat) {
   const slide = document.createElement('section');
   slide.className = 'slide';
   const cats = state.categories || [];
-  const opts = ['<option value="">غير مصنّف</option>']
+  const opts = ['<option value="">متنوّع</option>']
     .concat(cats.map(c => `<option value="${esc(c)}"${job.category === c ? ' selected' : ''}>${esc(c)}</option>`))
     .join('');
   slide.innerHTML = `
