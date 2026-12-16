@@ -305,3 +305,8 @@ body.feed-mode #feed-scroll:empty{display:none}
 /* poster still being generated: a calm gradient, never a black box */
 .pframe-ph{position:absolute;inset:0;background:linear-gradient(150deg,#1b3149,#0b1624 70%)}
 .pframe-ph + .ph-glyph{color:rgba(201,162,39,.55)}
+
+/* a reel that is still downloading: visible with its poster, not openable yet */
+.card.pending{opacity:.92}
+.card.pending .poster{cursor:default}
+.card.pending .ph-glyph{opacity:.55}
