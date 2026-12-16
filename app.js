@@ -670,8 +670,17 @@ function buildSlide(job, withHint, withCat, container) {
   big.addEventListener('click', play);
   video.addEventListener('click', () => { if (video.paused) play(); else { video.pause(); setPlaying(false); } });
   video.addEventListener('play', () => {
+    // a video that is not the one on screen must never take over the lock screen
+    // (a slow play() can land after the viewer already swiped to the next reel)
+    const box = container || slide.parentNode;
+    if (box && box.getBoundingClientRect) {
+      const r = slide.getBoundingClientRect(), c = box.getBoundingClientRect();
+      const overlap = Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top);
+      const shown = overlap > 0 && overlap / Math.min(r.height || 1, c.height || 1) > 0.15;
+      if (!shown) { video.pause(); return; }
+    }
     setPlaying(true);
-    setNowPlaying(video, job, container || slide.parentNode);
+    setNowPlaying(video, job, box);
   });
   video.addEventListener('pause', () => { setPlaying(false); syncPlaybackState(); });
   video.addEventListener('playing', () => { syncPlaybackState(); pushPosition(); });
