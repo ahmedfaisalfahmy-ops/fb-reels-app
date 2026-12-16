@@ -58,6 +58,111 @@ GH_TAG_PREFIX = "reel-"
 GH_TIMEOUT = int(os.environ.get("GH_TIMEOUT", "120"))
 
 
+GH_PUBLIC = {"value": None}
+
+
+def gh_is_public():
+    if GH_PUBLIC["value"] is not None:
+        return GH_PUBLIC["value"]
+    if not gh_enabled():
+        return False
+    try:
+        r = requests.get("%s/repos/%s" % (GH_API, GH_REPO), headers=gh_headers(), timeout=20)
+        if r.status_code == 200:
+            GH_PUBLIC["value"] = not bool(r.json().get("private"))
+    except Exception:
+        pass
+    return bool(GH_PUBLIC["value"])
+
+
+def gh_direct_url(job, name):
+    rid = str(job.get("rid") or job.get("id"))
+    return "https://github.com/%s/releases/download/%s/%s" % (GH_REPO, GH_TAG_PREFIX + rid, name)
+
+
+STATE_REMOTE = "state/library.json"
+STATE_LOCK = threading.Lock()
+STATE_LAST = [0.0]
+
+
+def gh_push_state(force=False):
+    """Keep a copy of the library index in the repo so a restart cannot lose queued work."""
+    if not gh_enabled():
+        return False
+    now = time.time()
+    with STATE_LOCK:
+        if not force and now - STATE_LAST[0] < 8:
+            return False
+        STATE_LAST[0] = now
+    try:
+        with LOCK:
+            slim = []
+            for j in JOBS.values():
+                jj = {k: v for k, v in j.items() if k not in ("file", "thumb_file")}
+                slim.append(jj)
+            payload = {"jobs": slim, "categories": CATEGORIES, "refresh": REFRESH,
+                       "saved": time.time()}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        import base64 as _b64
+        content = _b64.b64encode(body).decode()
+        url = "%s/repos/%s/contents/%s" % (GH_API, GH_REPO, STATE_REMOTE)
+        cur = requests.get(url, headers=gh_headers(), timeout=20)
+        sha = None
+        if cur.status_code == 200:
+            sha = cur.json().get("sha")
+        data = {"message": "library state", "content": content, "branch": "main"}
+        if sha:
+            data["sha"] = sha
+        r = requests.put(url, headers=gh_headers(), json=data, timeout=30)
+        return r.status_code in (200, 201)
+    except Exception:
+        return False
+
+
+def gh_pull_state():
+    """Restore the library index saved in the repo before the boot rebuild runs."""
+    global CATEGORIES
+    if not gh_enabled():
+        return 0
+    try:
+        r = requests.get("%s/repos/%s/contents/%s" % (GH_API, GH_REPO, STATE_REMOTE),
+                         headers=gh_headers(), timeout=30)
+        if r.status_code != 200:
+            return 0
+        import base64 as _b64
+        raw = json.loads(_b64.b64decode(r.json().get("content") or "").decode("utf-8"))
+    except Exception:
+        return 0
+    restored = 0
+    try:
+        cats = [str(c) for c in (raw.get("categories") or []) if str(c).strip()]
+        if cats:
+            with LOCK:
+                for c in cats:
+                    if c not in CATEGORIES:
+                        CATEGORIES.append(c)
+        rf = raw.get("refresh") or {}
+        if isinstance(rf, dict):
+            REFRESH.update({k: rf.get(k, REFRESH[k]) for k in REFRESH})
+        for job in (raw.get("jobs") or []):
+            if not isinstance(job, dict) or not job.get("id"):
+                continue
+            with LOCK:
+                cur = JOBS.get(job["id"])
+                if cur is None:
+                    JOBS[job["id"]] = job
+                    restored += 1
+                else:
+                    for k, v in job.items():
+                        if k not in ("file", "thumb_file") and cur.get(k) in (None, "", 0):
+                            cur[k] = v
+        if restored:
+            save_state()
+    except Exception:
+        pass
+    return restored
+
+
 def gh_enabled():
     return bool(GH_TOKEN and GH_REPO)
 
@@ -235,8 +340,12 @@ def gh_sync():
                 if f and not Path(f).exists():
                     job["file"] = ""
         page += 1
-    if added:
-        save_state()
+    with LOCK:
+        for j in JOBS.values():
+            c = (j.get("category") or "").strip()
+            if c and c not in CATEGORIES:
+                CATEGORIES.append(c)
+    save_state()
     return added
 
 
@@ -440,6 +549,7 @@ def save_state():
             tmp.write_text(json.dumps({"jobs": JOBS, "categories": CATEGORIES,
                                        "refresh": REFRESH}, ensure_ascii=False), "utf-8")
             tmp.replace(STATE_PATH)
+            threading.Thread(target=gh_push_state, daemon=True).start()
         except Exception:
             pass
 
@@ -704,7 +814,7 @@ def is_reel(u):
 ENRICH_Q = Queue()
 MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "40"))
 IDLE_KILL_SECONDS = int(os.environ.get("IDLE_KILL_SECONDS", "120"))
-MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "250"))
+MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "1000"))
 MAX_HEIGHT = int(os.environ.get("MAX_HEIGHT", "720"))
 MAX_DOWNLOAD_SECONDS = int(os.environ.get("MAX_DOWNLOAD_SECONDS", "900"))
 ENRICH_WORKERS = max(1, int(os.environ.get("ENRICH_WORKERS", "2")))
@@ -936,7 +1046,11 @@ def cleanup_loop():
                         job.update({"status": "expired", "file": "",
                                     "note": "deleted after retention window"})
                     changed = True
-            total = sum(j.get("bytes", 0) for j in JOBS.values() if j.get("status") == "done")
+            total = 0
+            for j in JOBS.values():
+                f = j.get("file")
+                if j.get("status") == "done" and not j.get("gh_asset_id") and f and Path(f).exists():
+                    total += j.get("bytes", 0)
             if total > MAX_STORE_MB * 1024 * 1024:
                 for job in fair_evict_order():
                     if total <= MAX_STORE_MB * 1024 * 1024 * 0.8:
@@ -1154,6 +1268,10 @@ def is_playable(job):
 
 def public_job(job):
     j = dict(job)
+    if gh_is_public() and job.get("gh_asset_id"):
+        j["media_url"] = gh_direct_url(job, str(job.get("rid") or job.get("id")) + ".mp4")
+        if job.get("gh_thumb_asset_id"):
+            j["thumb_url"] = gh_direct_url(job, str(job.get("rid") or job.get("id")) + ".jpg")
     ok = is_playable(job)
     j["playable"] = ok
     if j.get("thumb") and str(j["thumb"]).startswith("/t/") and not (job.get("gh_thumb_asset_id") or job.get("thumb_file")):
@@ -1533,6 +1651,10 @@ def api_zip():
 if __name__ == "__main__":
     load_state()
     try:
+        gh_pull_state()
+    except Exception:
+        pass
+    try:
         gh_sync()
     except Exception:
         pass
@@ -1544,6 +1666,10 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), threaded=True)
 else:
     load_state()
+    try:
+        gh_pull_state()
+    except Exception:
+        pass
     try:
         gh_sync()
     except Exception:
