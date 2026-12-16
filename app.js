@@ -60,8 +60,7 @@ function card(item) {
       <div class="card-title">${esc(item.title || 'ريل')}</div>
       <div class="card-meta">${esc(item.author || '')}</div>
       <div class="card-actions">
-        <button class="dl" type="button">تحميل</button>
-        <button class="pv" type="button">معاينة</button>
+        <button class="dl icon-btn" type="button" title="تحميل" aria-label="تحميل">⤓</button>
       </div>
     </div>`;
   el.querySelector('.dl').addEventListener('click', async (e) => {
@@ -72,14 +71,18 @@ function card(item) {
       await refreshJobs();
     } catch (err) { btn.textContent = 'تحميل'; btn.disabled = false; setStatus('مش قادر أضيف التحميل: ' + err.message, 'err'); }
   });
-  el.querySelector('.pv').addEventListener('click', async () => {
-    const poster = el.querySelector('.poster');
-    if (poster.querySelector('video')) return;
+  const poster = el.querySelector('.poster');
+  poster.addEventListener('click', async () => {
+    const vid = poster.querySelector('video');
+    if (vid) { if (vid.paused) vid.play(); else vid.pause(); return; }
     poster.classList.add('skeleton');
     try {
       const r = await api('/api/preview?url=' + encodeURIComponent(item.webpage_url || item.url));
       poster.classList.remove('skeleton');
-      poster.innerHTML = `<video src="${esc(r.url)}" controls autoplay playsinline></video>`;
+      poster.innerHTML = `<video src="${esc(r.url)}" playsinline></video>`;
+      const v = poster.querySelector('video');
+      v.play();
+      v.addEventListener('click', (ev) => { ev.stopPropagation(); if (v.paused) v.play(); else v.pause(); });
     } catch (err) {
       poster.classList.remove('skeleton');
       setStatus('المعاينة مش متاحة للريل ده، بس التحميل شغال.', 'err');
@@ -307,8 +310,7 @@ function libCard(job) {
       <div class="card-meta">${esc(job.author || '')} · ${fmtSize(job.bytes)}${job.drive_link ? ' · <a href="' + esc(job.drive_link) + '" target="_blank" rel="noopener">درايف</a>' : ''}</div>
       <select class="cat-select">${opts}</select>
       <div class="card-actions">
-        <a class="dl" href="/d/${job.id}" download>حفظ</a>
-        <button class="ghost pv" type="button">معاينة</button>
+        <a class="dl icon-btn" href="/d/${job.id}" download title="حفظ" aria-label="حفظ">⤓</a>
       </div>
     </div>`;
   el.querySelector('.cat-select').addEventListener('change', async (e) => {
@@ -319,19 +321,7 @@ function libCard(job) {
       renderFilters();
     } catch (err) { setStatus('مش قادر أحفظ القسم', 'err'); }
   });
-  el.querySelector('.pv').addEventListener('click', async () => {
-    const poster = el.querySelector('.poster');
-    if (poster.querySelector('video')) return;
-    poster.classList.add('skeleton');
-    try {
-      const r = await api('/api/preview?url=' + encodeURIComponent(job.webpage_url || job.url));
-      poster.classList.remove('skeleton');
-      poster.innerHTML = `<video src="${esc(r.url)}" controls autoplay playsinline></video>`;
-    } catch (err) {
-      poster.classList.remove('skeleton');
-      setStatus('المعاينة مش متاحة للفيديو ده.', 'err');
-    }
-  });
+  el.querySelector('.poster').addEventListener('click', () => openPlayer(job.id));
   return el;
 }
 
@@ -416,15 +406,21 @@ function closePlayer() {
   document.body.style.overflow = '';
 }
 
-function openPlayer() {
+function openPlayer(startId) {
   const list = playerList();
   if (!list.length) { setStatus('مفيش فيديوهات تشغّلها. حمّل فيديو الأول.', 'err'); return; }
   const feed = $('#player-feed');
   feed.innerHTML = '';
-  const cats = state.categories || [];
   list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0, true)));
   $('#player').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
+  if (startId) {
+    const idx = list.findIndex(j => j.id === startId);
+    if (idx > 0) {
+      const slide = feed.querySelectorAll('.slide')[idx];
+      if (slide) feed.scrollTop = slide.offsetTop;
+    }
+  }
   playerObserver = new IntersectionObserver((entries) => {
     entries.forEach(entry => {
       const v = entry.target.querySelector('video');
@@ -461,7 +457,7 @@ function buildSlide(job, withHint, withCat) {
       <div class="ptitle">${esc(job.title || 'ريل')}</div>
       <div class="prow">
         ${withCat ? `<select class="cat-select">${opts}</select>` : ''}
-        <a class="dl" href="/d/${job.id}" download>حفظ</a>
+        <a class="dl icon-btn" href="/d/${job.id}" download title="حفظ" aria-label="حفظ">⤓</a>
       </div>
     </div>`;
   if (withHint) slide.insertAdjacentHTML('beforeend', '<span class="phint">اسحب لفوق للريل اللي بعده</span>');
