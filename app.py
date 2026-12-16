@@ -1311,6 +1311,8 @@ def is_playable(job):
 
 def public_job(job):
     j = dict(job)
+    if not j.get("title"):
+        j["title"] = "ريل"
     if gh_is_public() and job.get("gh_asset_id"):
         j["media_url"] = gh_direct_url(job, str(job.get("rid") or job.get("id")) + ".mp4")
         if job.get("gh_thumb_asset_id"):
