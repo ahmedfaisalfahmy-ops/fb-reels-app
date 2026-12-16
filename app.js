@@ -41,6 +41,103 @@ function fmtSize(b) {
 }
 function esc(t) { return (t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
+/* ---------------- lock screen + background audio ---------------- */
+const MS = ('mediaSession' in navigator) ? navigator.mediaSession : null;
+let nowPlaying = null;
+let mediaHandlersOn = false;
+
+function thumbOf(job) { return job.thumb_url || job.thumb || ('/t/' + job.id); }
+
+function pushPosition() {
+  if (!MS || !MS.setPositionState || !nowPlaying) return;
+  const v = nowPlaying.video;
+  if (!v || !isFinite(v.duration) || v.duration <= 0) return;
+  try {
+    MS.setPositionState({
+      duration: v.duration,
+      playbackRate: v.playbackRate || 1,
+      position: Math.min(Math.max(v.currentTime, 0), v.duration),
+    });
+  } catch (e) { /* some browsers refuse odd values */ }
+}
+
+function syncPlaybackState() {
+  if (!MS) return;
+  try { MS.playbackState = nowPlaying && !nowPlaying.video.paused ? 'playing' : 'paused'; } catch (e) { /* ignore */ }
+}
+
+function setNowPlaying(video, job, container) {
+  nowPlaying = { video, job, container: container || null };
+  if (MS) {
+    try {
+      MS.metadata = new MediaMetadata({
+        title: job.title || 'ريل',
+        artist: job.author || 'ريلز',
+        album: job.category || 'ريلز',
+        artwork: [{ src: thumbOf(job), sizes: '640x360', type: 'image/jpeg' }],
+      });
+    } catch (e) { /* ignore */ }
+  }
+  pushPosition();
+  syncPlaybackState();
+}
+
+function clearNowPlaying() {
+  nowPlaying = null;
+  if (!MS) return;
+  try { MS.metadata = null; MS.playbackState = 'none'; } catch (e) { /* ignore */ }
+}
+
+function seekBy(delta) {
+  const v = nowPlaying && nowPlaying.video;
+  if (!v) return;
+  const end = isFinite(v.duration) ? v.duration : v.currentTime + Math.abs(delta);
+  v.currentTime = Math.min(Math.max(0, v.currentTime + delta), end);
+  pushPosition();
+}
+
+function stepSlide(delta) {
+  if (!nowPlaying || !nowPlaying.container) return;
+  const { container, video } = nowPlaying;
+  const slides = Array.from(container.querySelectorAll('.slide'));
+  const at = slides.findIndex(s => s.contains(video));
+  if (at < 0) return;
+  const target = slides[at + delta];
+  if (!target) return;
+  video.pause();
+  container.scrollTop = target.offsetTop;
+  const v = target.querySelector('video');
+  if (!v) return;
+  v.muted = false;
+  v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+}
+
+function installMediaHandlers() {
+  if (!MS || mediaHandlersOn) return;
+  mediaHandlersOn = true;
+  const on = (action, fn) => { try { MS.setActionHandler(action, fn); } catch (e) { /* unsupported action */ } };
+  on('play', () => { if (nowPlaying) nowPlaying.video.play().catch(() => {}); });
+  on('pause', () => { if (nowPlaying) nowPlaying.video.pause(); });
+  on('stop', () => { if (nowPlaying) nowPlaying.video.pause(); });
+  on('seekbackward', (d) => seekBy(-((d && d.seekOffset) || 10)));
+  on('seekforward', (d) => seekBy((d && d.seekOffset) || 10));
+  on('seekto', (d) => {
+    const v = nowPlaying && nowPlaying.video;
+    if (v && d && d.seekTime != null) { v.currentTime = d.seekTime; pushPosition(); }
+  });
+  on('nexttrack', () => stepSlide(1));
+  on('previoustrack', () => stepSlide(-1));
+}
+installMediaHandlers();
+
+// never tear playback down just because the page went to the background
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  document.querySelectorAll('video').forEach(v => {
+    if (!v.paused && (!nowPlaying || v !== nowPlaying.video)) v.pause();
+  });
+});
+
 function setStatus(msg, kind) {
   const el = $('#status');
   el.textContent = msg || '';
@@ -482,6 +579,7 @@ function closePlayer() {
   feed.querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   feed.innerHTML = '';
   if (playerObserver) { playerObserver.disconnect(); playerObserver = null; }
+  clearNowPlaying();
   $('#player').classList.add('hidden');
   document.body.style.overflow = '';
 }
@@ -491,7 +589,7 @@ function openPlayer(startId) {
   if (!list.length) { setStatus('مفيش فيديوهات تشغّلها. حمّل فيديو الأول.', 'err'); return; }
   const feed = $('#player-feed');
   feed.innerHTML = '';
-  list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0, true)));
+  list.forEach((job, i) => feed.appendChild(buildSlide(job, i === 0, true, feed)));
   $('#player').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   pushLayer('player');
@@ -506,6 +604,7 @@ function openPlayer(startId) {
     entries.forEach(entry => {
       const v = entry.target.querySelector('video');
       if (!v) return;
+      if (document.hidden) return; // background playback: the screen being off is not "off screen"
       if (!(entry.isIntersecting && entry.intersectionRatio > 0.6)) v.pause();
     });
   }, { root: feed, threshold: [0, 0.6, 1] });
@@ -528,7 +627,7 @@ function feedMatches(job, q) {
   return q.toLowerCase().split(/\s+/).every(w => hay.includes(w));
 }
 
-function buildSlide(job, withHint, withCat) {
+function buildSlide(job, withHint, withCat, container) {
   const slide = document.createElement('section');
   slide.className = 'slide';
   const cats = state.categories || [];
@@ -567,18 +666,24 @@ function buildSlide(job, withHint, withCat) {
   const play = () => { video.muted = false; video.play().then(() => setPlaying(true)).catch(() => { video.muted = true; video.play().then(() => setPlaying(true)).catch(() => {}); }); };
   big.addEventListener('click', play);
   video.addEventListener('click', () => { if (video.paused) play(); else { video.pause(); setPlaying(false); } });
-  video.addEventListener('play', () => setPlaying(true));
-  video.addEventListener('pause', () => setPlaying(false));
+  video.addEventListener('play', () => {
+    setPlaying(true);
+    setNowPlaying(video, job, container || slide.parentNode);
+  });
+  video.addEventListener('pause', () => { setPlaying(false); syncPlaybackState(); });
+  video.addEventListener('timeupdate', pushPosition);
+  video.addEventListener('durationchange', pushPosition);
   return slide;
 }
 
 function mountSlides(container, list, withHint, withCat) {
   container.innerHTML = '';
-  list.forEach((job, i) => container.appendChild(buildSlide(job, withHint && i === 0, withCat)));
+  list.forEach((job, i) => container.appendChild(buildSlide(job, withHint && i === 0, withCat, container)));
   const obs = new IntersectionObserver((entries) => {
     entries.forEach(en => {
       const v = en.target.querySelector('video');
       if (!v) return;
+      if (document.hidden) return; // background playback: the screen being off is not "off screen"
       if (!(en.isIntersecting && en.intersectionRatio > 0.6)) v.pause();
     });
   }, { root: container, threshold: [0, 0.6, 1] });
@@ -628,6 +733,7 @@ function renderFeed(reshuffle) {
 function pauseFeed() {
   const box = $('#feed-scroll');
   if (box) box.querySelectorAll('video').forEach(v => v.pause());
+  if (nowPlaying && box && box.contains(nowPlaying.video)) clearNowPlaying();
 }
 
 let feedBackTo = 'add';
@@ -696,3 +802,10 @@ if (clearAllBtn) clearAllBtn.addEventListener('click', async () => {
     setStatus('مش قادر أمسح: ' + err.message, 'err');
   }
 });
+
+/* ---------------- installable app (PWA) ---------------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* ignore: app works without it */ });
+  });
+}

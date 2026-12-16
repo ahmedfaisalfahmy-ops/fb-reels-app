@@ -1161,11 +1161,33 @@ def privacy():
         "<p><a href='/' style='color:#E4C55C'>رجوع للتطبيق</a></p></body></html>")
 
 
+STATIC_FILES = {
+    "style.css": "text/css; charset=utf-8",
+    "app.js": "application/javascript; charset=utf-8",
+    "manifest.webmanifest": "application/manifest+json; charset=utf-8",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "icon-180.png": "image/png",
+    "icon-maskable-512.png": "image/png",
+}
+
+
 @app.get("/static/<path:name>")
 def static_files(name):
-    if name not in ("style.css", "app.js"):
+    mime = STATIC_FILES.get(name)
+    if not mime:
         abort(404)
-    return send_from_directory(BASE_DIR, name)
+    resp = send_from_directory(BASE_DIR, name, mimetype=mime)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/sw.js")
+def service_worker():
+    resp = send_from_directory(BASE_DIR, "sw.js", mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.post("/api/login")
