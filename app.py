@@ -79,7 +79,21 @@ def gh_meta_of(job):
             "jid": job.get("id") or ""}
 
 
-def gh_upload(job, path):
+def make_thumb(path, jid):
+    """Grab one frame from the stored video so every reel has a poster."""
+    out = FILES / (jid + ".jpg")
+    try:
+        subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(path), "-frames:v", "1",
+                        "-vf", "scale=360:-2", "-q:v", "6", str(out)],
+                       capture_output=True, timeout=90)
+        if out.exists() and out.stat().st_size > 0:
+            return out
+    except Exception:
+        pass
+    return None
+
+
+def gh_upload(job, path, thumb_path=None):
     """Store one reel as a release asset in the private store repo."""
     if not gh_enabled():
         return None
@@ -93,7 +107,7 @@ def gh_upload(job, path):
         if r.status_code == 200:
             rel = r.json()
             for a in rel.get("assets", []):
-                if a.get("name") == name:
+                if a.get("name") in (name, str(rid) + ".jpg"):
                     requests.delete("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, a["id"]),
                                     headers=gh_headers(), timeout=30)
             requests.patch("%s/repos/%s/releases/%s" % (GH_API, GH_REPO, rel["id"]),
@@ -130,8 +144,20 @@ def gh_upload(job, path):
         if up.status_code not in (200, 201):
             return None
         asset = up.json()
-        return {"gh_release_id": rel["id"], "gh_asset_id": asset["id"], "gh_name": name,
-                "gh_bytes": asset.get("size") or 0}
+        stored = {"gh_release_id": rel["id"], "gh_asset_id": asset["id"], "gh_name": name,
+                  "gh_bytes": asset.get("size") or 0}
+        if thumb_path and Path(str(thumb_path)).exists():
+            try:
+                with open(str(thumb_path), "rb") as tf:
+                    up2 = requests.post("https://uploads.github.com/repos/%s/releases/%s/assets" % (GH_REPO, rel["id"]),
+                                        params={"name": str(rid) + ".jpg"},
+                                        headers=gh_headers({"Content-Type": "image/jpeg"}),
+                                        data=tf, timeout=60)
+                if up2.status_code in (200, 201):
+                    stored["gh_thumb_asset_id"] = up2.json()["id"]
+            except Exception:
+                pass
+        return stored
     except Exception:
         return None
 
@@ -166,6 +192,16 @@ def gh_sync():
             except Exception:
                 meta = {}
             a = assets[0]
+            vid = None
+            pic = None
+            for cand in assets:
+                if (cand.get("name") or "").lower().endswith(".jpg"):
+                    pic = cand
+                elif vid is None:
+                    vid = cand
+            if vid is None:
+                continue
+            a = vid
             rid = str(meta.get("rid") or tag[len(GH_TAG_PREFIX):])
             jid = str(meta.get("jid") or rid)
             with LOCK:
@@ -192,6 +228,9 @@ def gh_sync():
                     "note": "",
                     "error": "",
                 })
+                if pic:
+                    job["gh_thumb_asset_id"] = pic["id"]
+                    job["thumb"] = "/t/" + jid
                 f = job.get("file")
                 if f and not Path(f).exists():
                     job["file"] = ""
@@ -225,18 +264,18 @@ def gh_delete(job):
     return False
 
 
-def gh_stream(job, as_attachment=False):
+def gh_stream(job, as_attachment=False, asset_key="gh_asset_id", content_type="video/mp4"):
     """Stream a stored reel through the app so the private repo stays private."""
     rng = request.headers.get("Range")
     h = {"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/octet-stream"}
     if rng:
         h["Range"] = rng
-    up = requests.get("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, job["gh_asset_id"]),
+    up = requests.get("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, job[asset_key]),
                       headers=h, stream=True, timeout=GH_TIMEOUT, allow_redirects=True)
     if up.status_code not in (200, 206):
         up.close()
         abort(502)
-    headers = {"Content-Type": "video/mp4",
+    headers = {"Content-Type": content_type,
                "Accept-Ranges": "bytes",
                "Cache-Control": "private, max-age=2592000"}
     for k in ("Content-Length", "Content-Range"):
@@ -705,7 +744,15 @@ def run_download(job):
                             "filename": safe + path.suffix, "bytes": path.stat().st_size,
                             "finished": time.time(), "speed": "", "eta": "", "error": ""})
             save_state()
-            stored = gh_upload(job, path)
+            thumb_path = None
+            if not job.get("thumb") or not str(job.get("thumb")).startswith("/t/"):
+                thumb_path = make_thumb(path, jid)
+                if thumb_path:
+                    with LOCK:
+                        job["thumb"] = "/t/" + jid
+                        job["thumb_file"] = str(thumb_path)
+                    save_state()
+            stored = gh_upload(job, path, thumb_path)
             with LOCK:
                 if stored:
                     job.update(stored)
@@ -1022,6 +1069,8 @@ def public_job(job):
     j = dict(job)
     ok = is_playable(job)
     j["playable"] = ok
+    if j.get("thumb") and str(j["thumb"]).startswith("/t/") and not (job.get("gh_thumb_asset_id") or job.get("thumb_file")):
+        j["thumb"] = ""
     if job.get("status") == "done" and not ok:
         j["status"] = "expired"
         j["note"] = j.get("note") or "الملف مش موجود على السيرفر"
@@ -1146,6 +1195,18 @@ def file_inline(jid):
         return send_file(f, conditional=True)
     if job.get("gh_asset_id"):
         return gh_stream(job, as_attachment=False)
+    abort(404)
+
+
+@app.get("/t/<jid>")
+def thumb_inline(jid):
+    require_auth()
+    job = JOBS.get(jid) or {}
+    tf = job.get("thumb_file")
+    if tf and Path(tf).exists():
+        return send_file(tf, mimetype="image/jpeg", conditional=True)
+    if job.get("gh_thumb_asset_id"):
+        return gh_stream(job, asset_key="gh_thumb_asset_id", content_type="image/jpeg")
     abort(404)
 
 
