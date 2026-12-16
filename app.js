@@ -50,7 +50,7 @@ function thumbOf(job) { return job.thumb_url || job.thumb || ('/t/' + job.id); }
 
 function pushPosition() {
   if (!MS || !MS.setPositionState || !nowPlaying) return;
-  const v = nowPlaying.video;
+  const v = nowPlaying.el || nowPlaying.video;
   if (!v || !isFinite(v.duration) || v.duration <= 0) return;
   try {
     MS.setPositionState({
@@ -63,11 +63,12 @@ function pushPosition() {
 
 function syncPlaybackState() {
   if (!MS) return;
-  try { MS.playbackState = nowPlaying && !nowPlaying.video.paused ? 'playing' : 'paused'; } catch (e) { /* ignore */ }
+  const el = nowPlaying && (nowPlaying.el || nowPlaying.video);
+  try { MS.playbackState = el && !el.paused ? 'playing' : 'paused'; } catch (e) { /* ignore */ }
 }
 
-function setNowPlaying(video, job, container) {
-  nowPlaying = { video, job, container: container || null };
+function setNowPlaying(video, job, container, mediaEl) {
+  nowPlaying = { video, el: mediaEl || video, job, container: container || null };
   if (MS) {
     try {
       MS.metadata = new MediaMetadata({
@@ -89,7 +90,7 @@ function clearNowPlaying() {
 }
 
 function seekBy(delta) {
-  const v = nowPlaying && nowPlaying.video;
+  const v = nowPlaying && (nowPlaying.el || nowPlaying.video);
   if (!v) return;
   const end = isFinite(v.duration) ? v.duration : v.currentTime + Math.abs(delta);
   v.currentTime = Math.min(Math.max(0, v.currentTime + delta), end);
@@ -106,25 +107,117 @@ function stepSlide(delta) {
   if (!target) return;
   const v = target.querySelector('video');
   if (!v) return;
+  const wasListen = listenOn;
   video.pause();
+  stopListen();
   // claim the next slide right away, so a second press of the button does not land on the old one
   setNowPlaying(v, target._job || nowPlaying.job, container);
   try { target.scrollIntoView({ block: 'start', behavior: 'auto' }); } catch (e) { container.scrollTop = target.offsetTop; }
+  if (wasListen) { startListen(target); return; }
   v.muted = false;
   v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+}
+
+/* ---------------- our own listen mode: audio keeps playing with the screen off ---------------- */
+let listenEl = null;
+let listenOn = false;
+let listenSlide = null;
+
+function ensureListenEl() {
+  if (!listenEl) {
+    listenEl = document.createElement('audio');
+    listenEl.preload = 'auto';
+    listenEl.setAttribute('playsinline', '');
+    listenEl.style.display = 'none';
+    document.body.appendChild(listenEl);
+    listenEl.addEventListener('timeupdate', pushPosition);
+    listenEl.addEventListener('playing', syncPlaybackState);
+    listenEl.addEventListener('pause', syncPlaybackState);
+  }
+  return listenEl;
+}
+
+function listenButtons(slide, on) {
+  const b = slide.querySelector('.listen-btn');
+  if (!b) return;
+  b.textContent = on ? 'فيديو' : 'استمع';
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.title = on ? 'رجّع الفيديو' : 'اسمع الريل والصوت شغال والشاشة مقفولة';
+  slide.classList.toggle('listening', !!on);
+}
+
+function stopListen() {
+  if (listenEl) {
+    try { listenEl.pause(); } catch (e) { /* ignore */ }
+    listenEl.removeAttribute('src');
+    try { listenEl.load(); } catch (e) { /* ignore */ }
+  }
+  if (listenSlide) listenButtons(listenSlide, false);
+  listenOn = false;
+  listenSlide = null;
+}
+
+function startListen(slide) {
+  const video = slide.querySelector('video');
+  const job = slide._job;
+  if (!video || !job) return;
+  if (listenOn && listenSlide === slide) return;
+  stopListen();
+  const el = ensureListenEl();
+  const at = video.currentTime || 0;
+  const direct = video.getAttribute('src') || ('/f/' + job.id);
+  const proxy = video.dataset.proxy || ('/f/' + job.id);
+  el.onerror = () => {
+    // the stored file may be refused by the media element (content type), so stream it from our own server
+    if (el.getAttribute('src') !== proxy) {
+      el.setAttribute('src', proxy);
+      el.addEventListener('loadedmetadata', () => { try { el.currentTime = at; } catch (e) { /* ignore */ } }, { once: true });
+      el.play().catch(() => { stopListen(); setStatus('مش قادر أشغّل الصوت للريل ده.', 'err'); });
+    } else {
+      stopListen();
+      setStatus('مش قادر أشغّل الصوت للريل ده.', 'err');
+    }
+  };
+  el.addEventListener('loadedmetadata', () => { try { el.currentTime = at; } catch (e) { /* ignore */ } }, { once: true });
+  el.src = direct;
+  video.muted = true;
+  video.pause();
+  listenOn = true;
+  listenSlide = slide;
+  listenButtons(slide, true);
+  setNowPlaying(video, job, slide.parentNode, el);
+  el.play().then(() => {
+    setNowPlaying(video, job, slide.parentNode, el);
+    setStatus('الصوت شغال. اقفل الشاشة أو اطلع من التطبيق والصوت هيفضل ماشي.', 'ok');
+  }).catch(() => {
+    stopListen();
+    setStatus('مش قادر أشغّل الصوت للريل ده.', 'err');
+  });
+}
+
+function backToVideo(slide) {
+  const el = listenEl;
+  const at = el ? el.currentTime : 0;
+  stopListen();
+  const video = slide.querySelector('video');
+  if (!video) return;
+  video.muted = false;
+  if (isFinite(at) && at > 0) { try { video.currentTime = at; } catch (e) { /* ignore */ } }
+  video.play().catch(() => {});
+  setNowPlaying(video, slide._job, slide.parentNode, video);
 }
 
 function installMediaHandlers() {
   if (!MS || mediaHandlersOn) return;
   mediaHandlersOn = true;
   const on = (action, fn) => { try { MS.setActionHandler(action, fn); } catch (e) { /* unsupported action */ } };
-  on('play', () => { if (nowPlaying) nowPlaying.video.play().catch(() => {}); });
-  on('pause', () => { if (nowPlaying) nowPlaying.video.pause(); });
-  on('stop', () => { if (nowPlaying) nowPlaying.video.pause(); });
+  on('play', () => { if (nowPlaying) (nowPlaying.el || nowPlaying.video).play().catch(() => {}); });
+  on('pause', () => { if (nowPlaying) (nowPlaying.el || nowPlaying.video).pause(); });
+  on('stop', () => { if (nowPlaying) (nowPlaying.el || nowPlaying.video).pause(); });
   on('seekbackward', (d) => seekBy(-((d && d.seekOffset) || 10)));
   on('seekforward', (d) => seekBy((d && d.seekOffset) || 10));
   on('seekto', (d) => {
-    const v = nowPlaying && nowPlaying.video;
+    const v = nowPlaying && (nowPlaying.el || nowPlaying.video);
     if (v && d && d.seekTime != null) { v.currentTime = d.seekTime; pushPosition(); }
   });
   on('nexttrack', () => stepSlide(1));
@@ -581,6 +674,7 @@ function closePlayer() {
   feed.querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); });
   feed.innerHTML = '';
   if (playerObserver) { playerObserver.disconnect(); playerObserver = null; }
+  stopListen();
   clearNowPlaying();
   $('#player').classList.add('hidden');
   document.body.style.overflow = '';
@@ -607,7 +701,10 @@ function openPlayer(startId) {
       const v = entry.target.querySelector('video');
       if (!v) return;
       if (document.hidden) return; // background playback: the screen being off is not "off screen"
-      if (!(entry.isIntersecting && entry.intersectionRatio > 0.6)) v.pause();
+      if (!(entry.isIntersecting && entry.intersectionRatio > 0.6)) {
+        v.pause();
+        if (listenOn && listenSlide === entry.target) stopListen();
+      }
     });
   }, { root: feed, threshold: [0, 0.6, 1] });
   feed.querySelectorAll('.slide').forEach(s => playerObserver.observe(s));
@@ -642,6 +739,7 @@ function buildSlide(job, withHint, withCat, container) {
       <div class="ptitle">${esc(job.title || 'ريل')}</div>
       <div class="prow">
         ${withCat ? `<select class="cat-select">${opts}</select>` : ''}
+        <button class="listen-btn" type="button" aria-pressed="false" title="اسمع الريل والصوت شغال والشاشة مقفولة">استمع</button>
         <a class="dl icon-btn" href="/d/${job.id}" download title="حفظ" aria-label="حفظ">⤓</a>
       </div>
     </div>`;
@@ -666,9 +764,21 @@ function buildSlide(job, withHint, withCat, container) {
     big.classList.toggle('hidden', on);
     slide.classList.toggle('playing', on);
   };
-  const play = () => { video.muted = false; video.play().then(() => setPlaying(true)).catch(() => { video.muted = true; video.play().then(() => setPlaying(true)).catch(() => {}); }); };
+  const play = () => {
+    if (listenOn && listenSlide === slide) { backToVideo(slide); return; }
+    video.muted = false; video.play().then(() => setPlaying(true)).catch(() => { video.muted = true; video.play().then(() => setPlaying(true)).catch(() => {}); });
+  };
   big.addEventListener('click', play);
-  video.addEventListener('click', () => { if (video.paused) play(); else { video.pause(); setPlaying(false); } });
+  const listenBtn = slide.querySelector('.listen-btn');
+  if (listenBtn) listenBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (listenOn && listenSlide === slide) backToVideo(slide);
+    else startListen(slide);
+  });
+  video.addEventListener('click', () => {
+    if (listenOn && listenSlide === slide) { backToVideo(slide); return; }
+    if (video.paused) play(); else { video.pause(); setPlaying(false); }
+  });
   video.addEventListener('play', () => {
     // a video that is not the one on screen must never take over the lock screen
     // (a slow play() can land after the viewer already swiped to the next reel)
@@ -697,7 +807,10 @@ function mountSlides(container, list, withHint, withCat) {
       const v = en.target.querySelector('video');
       if (!v) return;
       if (document.hidden) return; // background playback: the screen being off is not "off screen"
-      if (!(en.isIntersecting && en.intersectionRatio > 0.6)) v.pause();
+      if (!(en.isIntersecting && en.intersectionRatio > 0.6)) {
+        v.pause();
+        if (listenOn && listenSlide === en.target) stopListen();
+      }
     });
   }, { root: container, threshold: [0, 0.6, 1] });
   container.querySelectorAll('.slide').forEach(s => obs.observe(s));
@@ -746,6 +859,7 @@ function renderFeed(reshuffle) {
 function pauseFeed() {
   const box = $('#feed-scroll');
   if (box) box.querySelectorAll('video').forEach(v => v.pause());
+  if (listenOn) stopListen();
   if (nowPlaying && box && box.contains(nowPlaying.video)) clearNowPlaying();
 }
 
