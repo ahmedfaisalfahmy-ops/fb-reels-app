@@ -190,18 +190,71 @@ def gh_meta_of(job):
             "jid": job.get("id") or ""}
 
 
-def make_thumb(path, jid):
-    """Grab one frame from the stored video so every reel has a poster."""
-    out = FILES / (jid + ".jpg")
+def frame_stats(path):
+    """(mean brightness 0-255, share of pixels that are not near-black) for an image or frame."""
     try:
-        subprocess.run(["ffmpeg", "-y", "-ss", "0.4", "-i", str(path), "-frames:v", "1",
-                        "-vf", "scale=360:-2", "-q:v", "6", str(out)],
-                       capture_output=True, timeout=90)
-        if out.exists() and out.stat().st_size > 0:
-            return out
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=8:8",
+                            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                           capture_output=True, timeout=40)
+        px = list(r.stdout or b"")
+        if px:
+            return sum(px) / float(len(px)), sum(1 for v in px if v > 40) / float(len(px))
     except Exception:
         pass
-    return None
+    return -1.0, 0.0
+
+
+def frame_mean(path):
+    return frame_stats(path)[0]
+
+
+def make_thumb(path, jid):
+    """Grab the most visible frame, not just the first one: many reels open on black."""
+    out = FILES / (jid + ".jpg")
+    dur = 0.0
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                            "-of", "default=nw=1:nk=1", str(path)],
+                           capture_output=True, timeout=40)
+        dur = float((p.stdout or b"0").strip() or 0)
+    except Exception:
+        dur = 0.0
+    if dur > 2.0:
+        marks = [dur * f for f in (0.06, 0.18, 0.32, 0.48, 0.64, 0.8)]
+    else:
+        marks = [0.0, 0.3]
+    best = None
+    made = []
+    for i, t in enumerate(marks):
+        cand = FILES / ("%s.cand%d.jpg" % (jid, i))
+        made.append(cand)
+        try:
+            subprocess.run(["ffmpeg", "-y", "-ss", "%.2f" % t, "-i", str(path), "-frames:v", "1",
+                            "-vf", "scale=360:-2", "-q:v", "6", str(cand)],
+                           capture_output=True, timeout=60)
+        except Exception:
+            continue
+        if not cand.exists() or cand.stat().st_size == 0:
+            continue
+        m = frame_mean(cand)
+        if best is None or m > best[0]:
+            best = (m, cand)
+        if m >= 78:
+            break
+    for c in made:
+        if best and c == best[1]:
+            continue
+        try:
+            c.unlink()
+        except Exception:
+            pass
+    if not best:
+        return None
+    try:
+        best[1].replace(out)
+    except Exception:
+        return None
+    return out
 
 
 def gh_upload(job, path, thumb_path=None):
@@ -424,6 +477,64 @@ def backfill_thumb(job):
                 Path(p).unlink()
             except Exception:
                 pass
+
+
+def _gh_asset_to_file(asset_id, dest):
+    h = {"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/octet-stream"}
+    try:
+        with requests.get("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, asset_id),
+                          headers=h, stream=True, timeout=GH_TIMEOUT, allow_redirects=True) as r:
+            if r.status_code != 200:
+                return False
+            with open(dest, "wb") as f:
+                for chunk in r.iter_content(65536):
+                    if chunk:
+                        f.write(chunk)
+            return True
+    except Exception:
+        return False
+
+
+def fix_dark_thumbs(limit=25):
+    """Replace a poster that is essentially black with a real frame from the video."""
+    fixed = 0
+    for job in list(JOBS.values()):
+        if fixed >= limit:
+            return fixed
+        if job.get("status") != "done" or not job.get("gh_asset_id") or not job.get("gh_thumb_asset_id"):
+            continue
+        jid = str(job.get("id"))
+        probe = FILES / ("fx-%s.jpg" % jid)
+        tmp = FILES / ("fx-%s.mp4" % jid)
+        try:
+            if not _gh_asset_to_file(job["gh_thumb_asset_id"], probe):
+                continue
+            pm, pb = frame_stats(probe)
+            if pm >= 22 or pb >= 0.05:
+                continue
+            if not gh_fetch_to_file(job, tmp):
+                continue
+            jpg = make_thumb(tmp, "fx-" + jid)
+            if not jpg:
+                continue
+            asset = gh_upload_thumb_only(job, jpg)
+            if not asset:
+                continue
+            with LOCK:
+                job["gh_thumb_asset_id"] = asset
+                job["thumb"] = "/t/" + jid
+                job["thumb_v"] = int(time.time())
+            save_state()
+            fixed += 1
+        except Exception:
+            continue
+        finally:
+            for p in (probe, tmp, FILES / ("fx-%s.jpg" % jid)):
+                try:
+                    Path(p).unlink()
+                except Exception:
+                    pass
+    return fixed
 
 
 def thumb_backfill_loop():
@@ -887,8 +998,17 @@ def enrich_job(job):
             r = requests.get(src_thumb, timeout=15,
                              headers={"User-Agent": "Mozilla/5.0 (compatible; reels/1.0)"})
             if r.status_code == 200 and r.content[:2] == b"\xff\xd8":
-                preview_path = FILES / (job["id"] + ".preview.jpg")
-                preview_path.write_bytes(r.content)
+                cand = FILES / (job["id"] + ".preview.jpg")
+                cand.write_bytes(r.content)
+                # a black preview makes the card look broken, so keep it out of the grid
+                cm, cb = frame_stats(cand)
+                if cm >= 18 and cb >= 0.04:
+                    preview_path = cand
+                else:
+                    try:
+                        cand.unlink()
+                    except Exception:
+                        pass
         except Exception:
             preview_path = None
     with LOCK:
@@ -1341,6 +1461,8 @@ def public_job(job):
         j["media_url"] = gh_direct_url(job, str(job.get("rid") or job.get("id")) + ".mp4")
         if job.get("gh_thumb_asset_id"):
             j["thumb_url"] = gh_direct_url(job, str(job.get("rid") or job.get("id")) + ".jpg")
+            if job.get("thumb_v"):
+                j["thumb_v"] = job["thumb_v"]
     ok = is_playable(job)
     j["playable"] = ok
     if j.get("thumb") and str(j["thumb"]).startswith("/t/") and not (job.get("gh_thumb_asset_id") or job.get("thumb_file")):
@@ -1438,6 +1560,15 @@ def api_jobs_clear():
                 JOBS.pop(jid, None)
     save_state()
     return jsonify({"ok": True})
+
+
+@app.post("/api/thumbs/fix")
+def api_thumbs_fix():
+    require_auth()
+    body = request.get_json(silent=True) or {}
+    limit = max(1, min(80, int(body.get("limit") or 25)))
+    threading.Thread(target=fix_dark_thumbs, args=(limit,), daemon=True).start()
+    return jsonify({"ok": True, "started": True, "limit": limit})
 
 
 @app.get("/api/preview")

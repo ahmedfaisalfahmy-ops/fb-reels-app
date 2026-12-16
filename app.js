@@ -46,7 +46,14 @@ const MS = ('mediaSession' in navigator) ? navigator.mediaSession : null;
 let nowPlaying = null;
 let mediaHandlersOn = false;
 
-function thumbOf(job) { return job.thumb_url || job.thumb || ('/t/' + job.id); }
+function thumbSrc(job) {
+  const u = job.thumb_url || job.thumb || ('/t/' + job.id);
+  if (!u) return '';
+  if (!job.thumb_v || u.indexOf('data:') === 0) return u;
+  return u + (u.indexOf('?') >= 0 ? '&' : '?') + 'v=' + job.thumb_v;
+}
+
+function thumbOf(job) { return thumbSrc(job); }
 
 function pushPosition() {
   if (!MS || !MS.setPositionState || !nowPlaying) return;
@@ -535,7 +542,7 @@ function libCard(job) {
   el.innerHTML = `
     <div class="poster">
       ${(job.thumb_url || job.thumb)
-        ? `<img src="${esc(job.thumb_url || job.thumb)}" data-proxy="${esc(job.thumb || ('/t/' + job.id))}" alt="" loading="lazy" onerror="if(this.dataset.proxy&&this.src.indexOf(this.dataset.proxy)<0){this.src=this.dataset.proxy;}else{this.parentNode.classList.add('poster-ph');this.remove();}">`
+        ? `<img src="${esc(thumbSrc(job))}" data-proxy="${esc(job.thumb || ('/t/' + job.id))}" alt="" loading="lazy" onerror="if(this.dataset.proxy&&this.src.indexOf(this.dataset.proxy)<0){this.src=this.dataset.proxy;}else{this.parentNode.classList.add('poster-ph');this.remove();}">`
         : `<span class="pframe-ph"></span>`}
       <span class="ph-glyph">▶</span>
       ${job.duration ? `<span class="dur">${fmtDur(job.duration)}</span>` : ''}
@@ -579,7 +586,7 @@ function pendingJobs() {
 function pendingCard(job) {
   const el = document.createElement('article');
   el.className = 'card pending';
-  const src = job.thumb_url || job.thumb || '';
+  const src = thumbSrc(job);
   const pct = job.status === 'downloading' ? Math.round(job.progress || 0) + '%' : 'في الطابور';
   el.innerHTML = `
     <div class="poster">
