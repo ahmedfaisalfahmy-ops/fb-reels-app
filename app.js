@@ -197,6 +197,9 @@ async function refreshJobs() {
     state.jobs = r.jobs || [];
     renderJobs();
     renderLibrary();
+    const pending = (state.jobs || []).some(j => j.status === 'queued' || j.status === 'downloading');
+    if (pending && !pollTimer) pollTimer = setInterval(refreshJobs, 3000);
+    if (!pending && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   } catch (err) { /* ignore transient */ }
 }
 
@@ -377,6 +380,28 @@ function libOrdered(list) {
     .concat(list.filter(j => langGroup(j) !== 'ar').sort((a, b) => at(a) - at(b)));
 }
 
+function pendingJobs() {
+  return (state.jobs || []).filter(j => j.status === 'queued' || j.status === 'downloading');
+}
+
+function pendingCard(job) {
+  const el = document.createElement('article');
+  el.className = 'card pending';
+  const src = job.thumb_url || job.thumb || '';
+  const pct = job.status === 'downloading' ? Math.round(job.progress || 0) + '%' : 'في الطابور';
+  el.innerHTML = `
+    <div class="poster">
+      ${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('poster-ph');this.remove()">` : '<span class="pframe-ph"></span>'}
+      <span class="ph-glyph">⏳</span>
+      <span class="dur">${pct}</span>
+    </div>
+    <div class="card-body">
+      <div class="card-title">${esc(job.title || 'ريل')}</div>
+      <div class="card-meta">${esc(job.author || '')} · بينزل</div>
+    </div>`;
+  return el;
+}
+
 function renderLibrary() {
   const grid = $('#lib-grid');
   const empty = $('#lib-empty');
@@ -386,6 +411,9 @@ function renderLibrary() {
   if (activeLang !== '__all__') list = list.filter(j => langGroup(j) === activeLang);
   list = libOrdered(list);
   grid.innerHTML = '';
+  pendingJobs()
+    .filter(j => activeCat === '__all__' || (j.category || '') === activeCat)
+    .forEach(j => grid.appendChild(pendingCard(j)));
   list.forEach(j => grid.appendChild(libCard(j)));
   empty.classList.toggle('hidden', all.length > 0);
   $('#lib-count').textContent = all.length;
