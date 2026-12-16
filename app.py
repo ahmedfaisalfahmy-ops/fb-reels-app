@@ -371,7 +371,7 @@ def is_reel(u):
 ENRICH_Q = Queue()
 MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "40"))
 IDLE_KILL_SECONDS = int(os.environ.get("IDLE_KILL_SECONDS", "120"))
-MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "120"))
+MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "250"))
 MAX_HEIGHT = int(os.environ.get("MAX_HEIGHT", "720"))
 MAX_DOWNLOAD_SECONDS = int(os.environ.get("MAX_DOWNLOAD_SECONDS", "900"))
 ENRICH_WORKERS = max(1, int(os.environ.get("ENRICH_WORKERS", "2")))
@@ -424,7 +424,7 @@ def enrich_job(job):
 def run_download(job):
     jid = job["id"]
     out_tmpl = str(FILES / (jid + ".%(ext)s"))
-    fmt = "b[width<=%d]/bv*[width<=%d]+ba/sd/b" % (MAX_HEIGHT, MAX_HEIGHT)
+    fmt = "b[width<=%d]/hd/sd/bv*[width<=%d]+ba/b" % (MAX_HEIGHT, MAX_HEIGHT)
     cmd = ([sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
             "--socket-timeout", "20", "--retries", "5", "--fragment-retries", "5"] +
            ["-f", fmt,
@@ -535,6 +535,37 @@ def worker_loop():
         run_download(job)
 
 
+def fair_evict_order():
+    """Order finished reels for deletion so categories shrink together, not one at a time.
+
+    Each step takes the oldest reel from whichever category is currently furthest above its
+    own share (remaining / original), so five long Quran videos and two short comedy clips
+    lose reels in proportion. A category holding its last reel is protected while any other
+    category still has more than one, so nothing is emptied down to zero.
+    """
+    by_cat = {}
+    for j in JOBS.values():
+        if j.get("status") == "done":
+            by_cat.setdefault(j.get("category") or "", []).append(j)
+    orig = {c: len(v) for c, v in by_cat.items()}
+    for c in by_cat:
+        by_cat[c].sort(key=lambda x: x.get("finished") or 0)
+    order = []
+    while True:
+        live = [c for c, v in by_cat.items() if v]
+        if not live:
+            return order
+        protected = set()
+        if len(live) > 1:
+            for c in live:
+                if len(by_cat[c]) == 1 and any(len(by_cat[o]) > 1 for o in live if o != c):
+                    protected.add(c)
+        pool = [c for c in live if c not in protected] or live
+        pool.sort(key=lambda k: (-(len(by_cat[k]) / float(orig[k])), -len(by_cat[k]),
+                                 by_cat[k][0].get("finished") or 0))
+        order.append(by_cat[pool[0]].pop(0))
+
+
 def cleanup_loop():
     while True:
         time.sleep(300)
@@ -557,8 +588,7 @@ def cleanup_loop():
                     changed = True
             total = sum(j.get("bytes", 0) for j in JOBS.values() if j.get("status") == "done")
             if total > MAX_STORE_MB * 1024 * 1024:
-                for job in sorted([j for j in JOBS.values() if j.get("status") == "done"],
-                                  key=lambda x: x.get("finished") or 0):
+                for job in fair_evict_order():
                     if total <= MAX_STORE_MB * 1024 * 1024 * 0.8:
                         break
                     f = job.get("file")
