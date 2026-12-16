@@ -163,7 +163,18 @@ function jobRow(job) {
   return el;
 }
 
-function srcOf(job) { return job.source || (job.category === 'من الفيد' ? 'feed' : 'link'); }
+function srcOf(job) {
+  const s = (job.source || '').trim().toLowerCase();
+  if (s && s !== 'link') return 'feed';          // feed, search, or any future collector source
+  if (s === 'link') return 'link';
+  return job.category === 'من الفيد' ? 'feed' : 'link';
+}
+function srcLabel(job) {
+  const s = (job.source || '').trim().toLowerCase();
+  if (s === 'search') return 'من البحث';
+  if (s === 'feed' || s === 'من الفيد') return 'من الفيد';
+  return '';
+}
 
 function renderJobs() {
   const wrap = $('#queue-wrap');
@@ -265,7 +276,7 @@ function setTab(name, fromHistory) {
     pauseFeed();
     if (!fromHistory) popLayer('feed');
   }
-  if (name === 'lib') renderLibrary();
+  if (name === 'lib') { libOrderKey = ''; renderLibrary(); }
   if (name === 'feed') {
     feedBackTo = prev === 'feed' ? 'add' : prev;
     if (!fromHistory) pushLayer('feed');
@@ -291,7 +302,7 @@ function renderFilters() {
     b.type = 'button';
     b.className = 'fchip' + (activeCat === key ? ' active' : '');
     b.textContent = n ? `${label} (${n})` : label;
-    b.addEventListener('click', () => { activeCat = key; renderLibrary(); });
+    b.addEventListener('click', () => { activeCat = key; libOrderKey = ''; renderLibrary(); });
     return b;
   };
   box.appendChild(mk('الكل', '__all__', doneJobs().length));
@@ -311,7 +322,7 @@ function renderLangFilters() {
     b.type = 'button';
     b.className = 'fchip lchip' + (activeLang === key ? ' active' : '');
     b.textContent = n ? `${label} (${n})` : label;
-    b.addEventListener('click', () => { activeLang = key; renderLibrary(); });
+    b.addEventListener('click', () => { activeLang = key; libOrderKey = ''; renderLibrary(); });
     return b;
   };
   box.appendChild(mk('اللغة: الكل', '__all__', all.length));
@@ -328,15 +339,15 @@ function libCard(job) {
     .join('');
   el.innerHTML = `
     <div class="poster">
-      ${job.thumb
-        ? `<img src="${esc(job.thumb)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('poster-ph');this.remove()">`
+      ${(job.thumb_url || job.thumb)
+        ? `<img src="${esc(job.thumb_url || job.thumb)}" data-proxy="${esc(job.thumb || ('/t/' + job.id))}" alt="" loading="lazy" onerror="if(this.dataset.proxy&&this.src.indexOf(this.dataset.proxy)<0){this.src=this.dataset.proxy;}else{this.parentNode.classList.add('poster-ph');this.remove();}">`
         : `<span class="pframe-ph"></span>`}
       <span class="ph-glyph">▶</span>
       ${job.duration ? `<span class="dur">${fmtDur(job.duration)}</span>` : ''}
     </div>
     <div class="card-body">
       <div class="card-title">${esc(job.title || 'ريل')}</div>
-      <div class="card-meta">${esc(job.author || '')} · ${fmtSize(job.bytes)}${job.drive_link ? ' · <a href="' + esc(job.drive_link) + '" target="_blank" rel="noopener">درايف</a>' : ''}</div>
+      <div class="card-meta">${esc(job.author || '')} · ${fmtSize(job.bytes)}${srcLabel(job) ? ' · ' + srcLabel(job) : ''}${job.drive_link ? ' · <a href="' + esc(job.drive_link) + '" target="_blank" rel="noopener">درايف</a>' : ''}</div>
       <select class="cat-select">${opts}</select>
       <div class="card-actions">
         <a class="dl icon-btn" href="/d/${job.id}" download title="حفظ" aria-label="حفظ">⤓</a>
@@ -354,6 +365,18 @@ function libCard(job) {
   return el;
 }
 
+let libOrder = [];
+let libOrderKey = '';
+
+function libOrdered(list) {
+  const key = activeCat + '|' + activeLang;
+  if (key !== libOrderKey) { libOrderKey = key; libOrder = shuffledIds(list); }
+  const rank = new Map(libOrder.map((id, i) => [id, i]));
+  const at = (j) => (rank.has(j.id) ? rank.get(j.id) : 1e9);
+  return list.filter(j => langGroup(j) === 'ar').sort((a, b) => at(a) - at(b))
+    .concat(list.filter(j => langGroup(j) !== 'ar').sort((a, b) => at(a) - at(b)));
+}
+
 function renderLibrary() {
   const grid = $('#lib-grid');
   const empty = $('#lib-empty');
@@ -361,7 +384,7 @@ function renderLibrary() {
   const all = doneJobs();
   let list = activeCat === '__all__' ? all : all.filter(j => (j.category || '') === activeCat);
   if (activeLang !== '__all__') list = list.filter(j => langGroup(j) === activeLang);
-  list = arabicFirst(list);
+  list = libOrdered(list);
   grid.innerHTML = '';
   list.forEach(j => grid.appendChild(libCard(j)));
   empty.classList.toggle('hidden', all.length > 0);
@@ -485,7 +508,7 @@ function buildSlide(job, withHint, withCat) {
     .concat(cats.map(c => `<option value="${esc(c)}"${job.category === c ? ' selected' : ''}>${esc(c)}</option>`))
     .join('');
   slide.innerHTML = `
-    <video src="/f/${job.id}" playsinline loop preload="metadata" muted></video>
+    <video src="${esc(job.media_url || ('/f/' + job.id))}" data-proxy="/f/${job.id}" playsinline loop preload="metadata" muted></video>
     <div class="pmeta">
       <div class="ptitle">${esc(job.title || 'ريل')}</div>
       <div class="prow">
@@ -497,6 +520,10 @@ function buildSlide(job, withHint, withCat) {
   slide.insertAdjacentHTML('beforeend', '<button class="pbig" type="button" aria-label="تشغيل">▶</button>');
   const video = slide.querySelector('video');
   const big = slide.querySelector('.pbig');
+  video.addEventListener('error', () => {
+    const proxy = video.dataset.proxy;
+    if (proxy && video.getAttribute('src') !== proxy) video.setAttribute('src', proxy);
+  });
   const sel = slide.querySelector('.cat-select');
   if (sel) sel.addEventListener('change', async (e) => {
     const val = e.target.value;
