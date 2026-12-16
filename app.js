@@ -330,7 +330,7 @@ function libCard(job) {
     <div class="poster">
       ${job.thumb
         ? `<img src="${esc(job.thumb)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('poster-ph');this.remove()">`
-        : `<video class="pframe" src="/f/${job.id}#t=0.4" preload="metadata" muted playsinline></video>`}
+        : `<span class="pframe-ph"></span>`}
       <span class="ph-glyph">▶</span>
       ${job.duration ? `<span class="dur">${fmtDur(job.duration)}</span>` : ''}
     </div>
