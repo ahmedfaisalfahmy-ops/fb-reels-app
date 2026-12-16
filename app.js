@@ -104,10 +104,12 @@ function stepSlide(delta) {
   if (at < 0) return;
   const target = slides[at + delta];
   if (!target) return;
-  video.pause();
-  container.scrollTop = target.offsetTop;
   const v = target.querySelector('video');
   if (!v) return;
+  video.pause();
+  // claim the next slide right away, so a second press of the button does not land on the old one
+  setNowPlaying(v, target._job || nowPlaying.job, container);
+  try { target.scrollIntoView({ block: 'start', behavior: 'auto' }); } catch (e) { container.scrollTop = target.offsetTop; }
   v.muted = false;
   v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
 }
@@ -646,6 +648,7 @@ function buildSlide(job, withHint, withCat, container) {
   if (withHint) slide.insertAdjacentHTML('beforeend', '<span class="phint">اسحب لفوق للريل اللي بعده</span>');
   slide.insertAdjacentHTML('beforeend', '<button class="pbig" type="button" aria-label="تشغيل">▶</button>');
   const video = slide.querySelector('video');
+  slide._job = job;
   const big = slide.querySelector('.pbig');
   video.addEventListener('error', () => {
     const proxy = video.dataset.proxy;
@@ -671,6 +674,7 @@ function buildSlide(job, withHint, withCat, container) {
     setNowPlaying(video, job, container || slide.parentNode);
   });
   video.addEventListener('pause', () => { setPlaying(false); syncPlaybackState(); });
+  video.addEventListener('playing', () => { syncPlaybackState(); pushPosition(); });
   video.addEventListener('timeupdate', pushPosition);
   video.addEventListener('durationchange', pushPosition);
   return slide;
