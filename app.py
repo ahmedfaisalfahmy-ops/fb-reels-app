@@ -877,9 +877,24 @@ def enrich_job(job):
         meta = None
     if not meta:
         return
+    preview_path = None
+    src_thumb = (meta or {}).get("thumb") or ""
+    if src_thumb and not str(job.get("thumb") or "").startswith("/t/"):
+        try:
+            r = requests.get(src_thumb, timeout=15,
+                             headers={"User-Agent": "Mozilla/5.0 (compatible; reels/1.0)"})
+            if r.status_code == 200 and r.content[:2] == b"\xff\xd8":
+                preview_path = FILES / (job["id"] + ".preview.jpg")
+                preview_path.write_bytes(r.content)
+        except Exception:
+            preview_path = None
     with LOCK:
-        if not job.get("thumb") and meta.get("thumb"):
-            job["thumb"] = meta["thumb"]
+        if preview_path is not None:
+            job["thumb_file"] = str(preview_path)
+            job["thumb"] = "/t/" + job["id"]
+            job["thumb_source"] = "preview"
+        elif not job.get("thumb") and src_thumb:
+            job["thumb"] = src_thumb
         if (job.get("title") or "") in ("", "reel"):
             job["title"] = meta.get("title") or job.get("title")
         if not job.get("author"):
@@ -967,7 +982,10 @@ def run_download(job):
                             "finished": time.time(), "speed": "", "eta": "", "error": ""})
             save_state()
             thumb_path = None
-            if not job.get("thumb") or not str(job.get("thumb")).startswith("/t/"):
+            existing = job.get("thumb_file")
+            if existing and Path(str(existing)).exists():
+                thumb_path = Path(str(existing))
+            else:
                 thumb_path = make_thumb(path, jid)
                 if thumb_path:
                     with LOCK:
@@ -1435,6 +1453,9 @@ def thumb_inline(jid):
     tf = job.get("thumb_file")
     if tf and Path(tf).exists():
         return send_file(tf, mimetype="image/jpeg", conditional=True)
+    pv = FILES / (jid + ".preview.jpg")
+    if pv.exists():
+        return send_file(str(pv), mimetype="image/jpeg", conditional=True)
     if job.get("gh_thumb_asset_id"):
         return gh_stream(job, asset_key="gh_thumb_asset_id", content_type="image/jpeg")
     abort(404)
