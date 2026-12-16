@@ -5,7 +5,7 @@ from queue import Queue
 from pathlib import Path
 
 import requests
-from flask import (Flask, abort, jsonify, redirect, render_template,
+from flask import (Flask, Response, abort, jsonify, redirect, render_template,
                    render_template_string, request, send_file, send_from_directory)
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -48,6 +48,189 @@ PROG_RE = re.compile(
     r"\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([\d.]+\s*[KMG]?i?B)"
     r"(?:\s+at\s+([\d.]+\s*[KMG]?i?B/s))?(?:\s+ETA\s+([\d:]+))?"
 )
+
+
+# ---------------- GitHub release-asset storage (durable library) ----------------
+GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+GH_REPO = os.environ.get("GITHUB_REPO", "")
+GH_API = "https://api.github.com"
+GH_TAG_PREFIX = "reel-"
+GH_TIMEOUT = int(os.environ.get("GH_TIMEOUT", "120"))
+
+
+def gh_enabled():
+    return bool(GH_TOKEN and GH_REPO)
+
+
+def gh_headers(extra=None):
+    h = {"Authorization": "Bearer " + GH_TOKEN,
+         "Accept": "application/vnd.github+json",
+         "X-GitHub-Api-Version": "2022-11-28"}
+    if extra:
+        h.update(extra)
+    return h
+
+
+def gh_meta_of(job):
+    return {"title": job.get("title") or "ريل", "author": job.get("author") or "",
+            "category": job.get("category") or "", "language": job.get("language") or "",
+            "source": job.get("source") or "feed", "duration": job.get("duration") or 0,
+            "rid": job.get("rid") or "", "url": job.get("url") or "",
+            "jid": job.get("id") or ""}
+
+
+def gh_upload(job, path):
+    """Store one reel as a release asset in the private store repo."""
+    if not gh_enabled():
+        return None
+    rid = job.get("rid") or job.get("id")
+    tag = GH_TAG_PREFIX + str(rid)
+    name = str(rid) + ".mp4"
+    try:
+        rel = None
+        r = requests.get("%s/repos/%s/releases/tags/%s" % (GH_API, GH_REPO, tag),
+                         headers=gh_headers(), timeout=30)
+        if r.status_code == 200:
+            rel = r.json()
+            for a in rel.get("assets", []):
+                if a.get("name") == name:
+                    requests.delete("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, a["id"]),
+                                    headers=gh_headers(), timeout=30)
+            requests.patch("%s/repos/%s/releases/%s" % (GH_API, GH_REPO, rel["id"]),
+                           headers=gh_headers(),
+                           json={"body": json.dumps(gh_meta_of(job), ensure_ascii=False)},
+                           timeout=30)
+        else:
+            r = requests.post("%s/repos/%s/releases" % (GH_API, GH_REPO), headers=gh_headers(),
+                              json={"tag_name": tag,
+                                    "name": (job.get("title") or "ريل")[:120],
+                                    "body": json.dumps(gh_meta_of(job), ensure_ascii=False)},
+                              timeout=60)
+            if r.status_code == 422 and "empty" in (r.text or "").lower():
+                try:
+                    requests.put("%s/repos/%s/contents/README.md" % (GH_API, GH_REPO),
+                                 headers=gh_headers(),
+                                 json={"message": "init store",
+                                       "content": "cmVlbHMgc3RvcmUK"}, timeout=30)
+                except Exception:
+                    pass
+                r = requests.post("%s/repos/%s/releases" % (GH_API, GH_REPO), headers=gh_headers(),
+                                  json={"tag_name": tag,
+                                        "name": (job.get("title") or "ريل")[:120],
+                                        "body": json.dumps(gh_meta_of(job), ensure_ascii=False)},
+                                  timeout=60)
+            if r.status_code not in (200, 201):
+                return None
+            rel = r.json()
+        with open(path, "rb") as fh:
+            up = requests.post("https://uploads.github.com/repos/%s/releases/%s/assets" % (GH_REPO, rel["id"]),
+                               params={"name": name},
+                               headers=gh_headers({"Content-Type": "video/mp4"}),
+                               data=fh, timeout=GH_TIMEOUT)
+        if up.status_code not in (200, 201):
+            return None
+        asset = up.json()
+        return {"gh_release_id": rel["id"], "gh_asset_id": asset["id"], "gh_name": name,
+                "gh_bytes": asset.get("size") or 0}
+    except Exception:
+        return None
+
+
+def gh_sync():
+    """Rebuild the library from the store repo. Called on every boot."""
+    if not gh_enabled():
+        return 0
+    added = 0
+    page = 1
+    while page <= 6:
+        try:
+            r = requests.get("%s/repos/%s/releases" % (GH_API, GH_REPO),
+                             params={"per_page": 100, "page": page},
+                             headers=gh_headers(), timeout=60)
+        except Exception:
+            break
+        if r.status_code != 200:
+            break
+        rels = r.json()
+        if not rels:
+            break
+        for rel in rels:
+            tag = rel.get("tag_name") or ""
+            if not tag.startswith(GH_TAG_PREFIX):
+                continue
+            assets = rel.get("assets") or []
+            if not assets:
+                continue
+            try:
+                meta = json.loads(rel.get("body") or "{}")
+            except Exception:
+                meta = {}
+            a = assets[0]
+            rid = str(meta.get("rid") or tag[len(GH_TAG_PREFIX):])
+            jid = str(meta.get("jid") or rid)
+            with LOCK:
+                job = JOBS.get(jid) or JOBS.get(rid)
+                if job is None:
+                    job = {"id": jid, "created": time.time()}
+                    JOBS[jid] = job
+                    added += 1
+                job.update({
+                    "url": meta.get("url") or job.get("url", ""),
+                    "rid": rid,
+                    "title": meta.get("title") or job.get("title") or "ريل",
+                    "author": meta.get("author") or job.get("author", ""),
+                    "category": meta.get("category") or job.get("category", ""),
+                    "language": meta.get("language") or job.get("language", ""),
+                    "source": meta.get("source") or job.get("source", "feed"),
+                    "duration": meta.get("duration") or job.get("duration", 0),
+                    "status": "done",
+                    "progress": 100.0,
+                    "bytes": a.get("size") or job.get("bytes") or 0,
+                    "gh_asset_id": a["id"],
+                    "gh_release_id": rel["id"],
+                    "gh_name": a.get("name") or "",
+                    "note": "",
+                    "error": "",
+                })
+                f = job.get("file")
+                if f and not Path(f).exists():
+                    job["file"] = ""
+        page += 1
+    if added:
+        save_state()
+    return added
+
+
+def gh_stream(job, as_attachment=False):
+    """Stream a stored reel through the app so the private repo stays private."""
+    rng = request.headers.get("Range")
+    h = {"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/octet-stream"}
+    if rng:
+        h["Range"] = rng
+    up = requests.get("%s/repos/%s/releases/assets/%s" % (GH_API, GH_REPO, job["gh_asset_id"]),
+                      headers=h, stream=True, timeout=GH_TIMEOUT, allow_redirects=True)
+    if up.status_code not in (200, 206):
+        up.close()
+        abort(502)
+    headers = {"Content-Type": "video/mp4",
+               "Accept-Ranges": "bytes",
+               "Cache-Control": "private, max-age=2592000"}
+    for k in ("Content-Length", "Content-Range"):
+        if up.headers.get(k):
+            headers[k] = up.headers[k]
+    if as_attachment:
+        fname = job.get("filename") or job.get("gh_name") or "reel.mp4"
+        headers["Content-Disposition"] = 'attachment; filename="%s"' % fname
+
+    def gen():
+        try:
+            for chunk in up.iter_content(65536):
+                if chunk:
+                    yield chunk
+        finally:
+            up.close()
+
+    return Response(gen(), status=up.status_code, headers=headers, direct_passthrough=True)
 
 
 def load_state():
@@ -498,6 +681,13 @@ def run_download(job):
                             "filename": safe + path.suffix, "bytes": path.stat().st_size,
                             "finished": time.time(), "speed": "", "eta": "", "error": ""})
             save_state()
+            stored = gh_upload(job, path)
+            with LOCK:
+                if stored:
+                    job.update(stored)
+                elif gh_enabled():
+                    job["note"] = "اتحفظ على السيرفر بس مش اترفع على GitHub"
+            save_state()
             threading.Thread(target=drive_backup_job, args=(job,), daemon=True).start()
             return
         err_tail = "download finished but no file was produced"
@@ -545,7 +735,7 @@ def fair_evict_order():
     """
     by_cat = {}
     for j in JOBS.values():
-        if j.get("status") == "done":
+        if j.get("status") == "done" and not j.get("gh_asset_id"):
             by_cat.setdefault(j.get("category") or "", []).append(j)
     orig = {c: len(v) for c, v in by_cat.items()}
     for c in by_cat:
@@ -580,7 +770,9 @@ def cleanup_loop():
                             Path(f).unlink()
                         except Exception:
                             pass
-                    if job.get("drive"):
+                    if job.get("gh_asset_id"):
+                        job.update({"file": "", "note": "النسخة المحلية اتمسحت، الفيديو محفوظ"})
+                    elif job.get("drive"):
                         job.update({"file": "", "note": "النسخة المؤقتة اتمسحت، الفيديو في درايف"})
                     else:
                         job.update({"status": "expired", "file": "",
@@ -789,8 +981,12 @@ def api_jobs_create():
 
 
 def is_playable(job):
+    if job.get("status") != "done":
+        return False
+    if job.get("gh_asset_id"):
+        return True
     f = job.get("file")
-    if job.get("status") != "done" or not f:
+    if not f:
         return False
     try:
         return Path(f).exists() and Path(f).stat().st_size > 0
@@ -912,8 +1108,12 @@ def file_inline(jid):
     job = JOBS.get(jid) or {}
     if not is_playable(job):
         abort(404)
-    f = job["file"]
-    return send_file(f, conditional=True)
+    f = job.get("file")
+    if f and Path(f).exists():
+        return send_file(f, conditional=True)
+    if job.get("gh_asset_id"):
+        return gh_stream(job, as_attachment=False)
+    abort(404)
 
 
 @app.get("/d/<jid>")
@@ -922,9 +1122,13 @@ def file_download(jid):
     job = JOBS.get(jid) or {}
     if not is_playable(job):
         abort(404)
-    f = job["file"]
-    return send_file(f, as_attachment=True,
-                     download_name=job.get("filename") or Path(f).name, conditional=True)
+    f = job.get("file")
+    if f and Path(f).exists():
+        return send_file(f, as_attachment=True,
+                         download_name=job.get("filename") or Path(f).name, conditional=True)
+    if job.get("gh_asset_id"):
+        return gh_stream(job, as_attachment=True)
+    abort(404)
 
 
 @app.post("/api/jobs/<jid>/language")
@@ -1147,6 +1351,10 @@ def api_zip():
     return send_file(tmp, as_attachment=True, download_name="reels.zip")
 if __name__ == "__main__":
     load_state()
+    try:
+        gh_sync()
+    except Exception:
+        pass
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=keepalive_loop, daemon=True).start()
@@ -1154,6 +1362,10 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), threaded=True)
 else:
     load_state()
+    try:
+        gh_sync()
+    except Exception:
+        pass
     if drive_connected():
         try:
             drive_pull_library()
