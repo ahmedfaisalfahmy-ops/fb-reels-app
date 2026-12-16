@@ -371,6 +371,8 @@ def is_reel(u):
 ENRICH_Q = Queue()
 MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "40"))
 IDLE_KILL_SECONDS = int(os.environ.get("IDLE_KILL_SECONDS", "120"))
+MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "120"))
+MAX_HEIGHT = int(os.environ.get("MAX_HEIGHT", "720"))
 MAX_DOWNLOAD_SECONDS = int(os.environ.get("MAX_DOWNLOAD_SECONDS", "900"))
 ENRICH_WORKERS = max(1, int(os.environ.get("ENRICH_WORKERS", "2")))
 
@@ -422,9 +424,11 @@ def enrich_job(job):
 def run_download(job):
     jid = job["id"]
     out_tmpl = str(FILES / (jid + ".%(ext)s"))
+    fmt = "b[width<=%d]/bv*[width<=%d]+ba/sd/b" % (MAX_HEIGHT, MAX_HEIGHT)
     cmd = ([sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
             "--socket-timeout", "20", "--retries", "5", "--fragment-retries", "5"] +
-           ["-f", "b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "-o", out_tmpl,
+           ["-f", fmt,
+            "--merge-output-format", "mp4", "-o", out_tmpl,
             "--newline", "--no-mtime", "-c", job["url"]])
     err_tail = ""
     last_line = [time.time()]
@@ -433,6 +437,7 @@ def run_download(job):
                                 text=True, bufsize=1)
 
         def pump():
+            nonlocal err_tail
             for line in proc.stdout:
                 last_line[0] = time.time()
                 line = line.rstrip()
@@ -476,6 +481,17 @@ def run_download(job):
         found.sort(key=lambda p: p.stat().st_size, reverse=True)
         if found:
             path = found[0]
+            if path.stat().st_size > MAX_FILE_MB * 1024 * 1024:
+                for p in found:
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
+                with LOCK:
+                    job.update({"status": "skipped", "progress": 0.0, "file": "", "bytes": 0,
+                                "note": "الملف أكبر من %d ميجا" % MAX_FILE_MB, "error": ""})
+                save_state()
+                return
             safe = re.sub(r'[\\/:*?"<>|]+', " ", job.get("title") or "reel").strip()[:70] or "reel"
             with LOCK:
                 job.update({"status": "done", "progress": 100.0, "file": str(path),
@@ -485,9 +501,18 @@ def run_download(job):
             threading.Thread(target=drive_backup_job, args=(job,), daemon=True).start()
             return
         err_tail = "download finished but no file was produced"
+    low = (err_tail or "").lower()
+    skipped = ("max-filesize" in low or "larger than max" in low or
+               "requested format is not available" in low or
+               "no video formats found" in low)
     with LOCK:
-        job["status"] = "error"
-        job["error"] = err_tail or "download failed"
+        if skipped:
+            job["status"] = "skipped"
+            job["note"] = "مفيش نسخة تحت %d ميجا و%dp" % (MAX_FILE_MB, MAX_HEIGHT)
+            job["error"] = ""
+        else:
+            job["status"] = "error"
+            job["error"] = err_tail or "download failed"
         job["updated"] = time.time()
     save_state()
 
