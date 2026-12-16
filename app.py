@@ -370,6 +370,8 @@ def is_reel(u):
 
 ENRICH_Q = Queue()
 MAX_QUEUE = int(os.environ.get("MAX_QUEUE", "40"))
+IDLE_KILL_SECONDS = int(os.environ.get("IDLE_KILL_SECONDS", "120"))
+MAX_DOWNLOAD_SECONDS = int(os.environ.get("MAX_DOWNLOAD_SECONDS", "900"))
 ENRICH_WORKERS = max(1, int(os.environ.get("ENRICH_WORKERS", "2")))
 
 
@@ -422,27 +424,49 @@ def run_download(job):
     out_tmpl = str(FILES / (jid + ".%(ext)s"))
     cmd = ([sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist",
             "--socket-timeout", "20", "--retries", "5", "--fragment-retries", "5"] +
-           ["-f", "bv*+ba/b", "--merge-output-format", "mp4", "-o", out_tmpl,
+           ["-f", "b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "-o", out_tmpl,
             "--newline", "--no-mtime", "-c", job["url"]])
     err_tail = ""
+    last_line = [time.time()]
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, bufsize=1)
-        for line in proc.stdout:
-            line = line.rstrip()
-            m = PROG_RE.search(line)
-            if m:
-                with LOCK:
-                    job["progress"] = float(m.group(1))
-                    job["size"] = m.group(2)
-                    job["speed"] = (m.group(3) or "").replace("iB", "B")
-                    job["eta"] = m.group(4) or ""
-                    job["updated"] = time.time()
-                continue
-            if line.startswith("ERROR"):
-                err_tail = line[:400]
-        proc.wait(timeout=60)
-        code = proc.returncode
+
+        def pump():
+            for line in proc.stdout:
+                last_line[0] = time.time()
+                line = line.rstrip()
+                m = PROG_RE.search(line)
+                if m:
+                    with LOCK:
+                        job["progress"] = float(m.group(1))
+                        job["size"] = m.group(2)
+                        job["speed"] = (m.group(3) or "").replace("iB", "B")
+                        job["eta"] = m.group(4) or ""
+                        job["updated"] = time.time()
+                    continue
+                if line.startswith("ERROR"):
+                    err_tail = line[:400]
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        hard_deadline = time.time() + MAX_DOWNLOAD_SECONDS
+        while proc.poll() is None:
+            if time.time() - last_line[0] > IDLE_KILL_SECONDS:
+                err_tail = "stalled: no output for %ds" % IDLE_KILL_SECONDS
+                proc.kill()
+                break
+            if time.time() > hard_deadline:
+                err_tail = "timeout: over %ds" % MAX_DOWNLOAD_SECONDS
+                proc.kill()
+                break
+            time.sleep(1)
+        try:
+            proc.wait(timeout=15)
+        except Exception:
+            pass
+        reader.join(timeout=5)
+        code = proc.returncode if proc.returncode is not None else 1
     except Exception as exc:
         code = 1
         err_tail = str(exc)[:400]
